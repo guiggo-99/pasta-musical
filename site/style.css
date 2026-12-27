@@ -555,3 +555,9 @@ body.is-stage:not(.is-split):not(.google-locked) { height: 100dvh; display:flex;
   .is-stage.is-split .workspace, .is-stage.is-split.without-tools .workspace { padding:5px; }
   .split-resize::after { width:54px; height:4px; }
 }
+
+/* Meça a largura real de cada linha para ajustar a cifra inteira. */
+.split-chart .chart-line:not(.section) { width:max-content; max-width:none; }
+.split-chart .section { white-space:normal; overflow-wrap:anywhere; }
+.split-chart { scrollbar-gutter:stable; }
+.split-font output { min-width:3.1em; }

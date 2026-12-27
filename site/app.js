@@ -680,6 +680,7 @@ function renderSongChart(target, song, settings = songPractice(song)) {
     fragment.append(row);
   }
   target.replaceChildren(fragment);
+  target.fitSplitChart?.();
 }
 
 function changeKey(delta) {
@@ -730,6 +731,7 @@ function leaveSplit() {
   applyDisplay();
   find('split-view').hidden = true;
   const panels = find('split-panels');
+  for (const chart of panels.querySelectorAll('.split-chart')) splitFitObserver?.unobserve(chart);
   if (panels.refreshSplitLayout) mobileLayout.removeEventListener('change', panels.refreshSplitLayout);
   panels.refreshSplitLayout = null;
   panels.resetSplitLayout = null;
@@ -776,6 +778,24 @@ function openSingleSong(id) {
   window.scrollTo(0, 0);
 }
 
+// Scale all monospace lines together; never wrap chords independently of lyrics.
+function fittedChartFont(preferred, available, lineWidth, measuredFont = preferred) {
+  if (!(available > 0) || !(lineWidth > 0) || lineWidth <= available) return Math.min(preferred, measuredFont);
+  return Math.max(.5, Math.min(preferred, Math.floor(available / lineWidth * measuredFont * 10) / 10));
+}
+
+const splitFitObserver = typeof ResizeObserver === 'function'
+  ? new ResizeObserver(entries => { for (const entry of entries) entry.target.fitSplitChart?.(); })
+  : null;
+let splitFitFrame = 0;
+function queueSplitFit() {
+  if (splitFitFrame) return;
+  splitFitFrame = requestAnimationFrame(() => {
+    splitFitFrame = 0;
+    for (const chart of find('split-panels').querySelectorAll('.split-chart')) chart.fitSplitChart?.();
+  });
+}
+
 function splitFontControls(song, chart) {
   const settings = songPractice(song);
   const stepper = element('div', 'stepper split-font');
@@ -788,12 +808,44 @@ function splitFontControls(song, chart) {
   stepper.append(smaller, size, larger);
 
   function update() {
-    const value = settings.splitFont ?? state.font;
-    size.value = value;
-    chart.style.setProperty('--chart-size', value + 'px');
-    smaller.disabled = value <= 12;
-    larger.disabled = value >= 36;
+    const preferred = settings.splitFont ?? state.font;
+    smaller.disabled = preferred <= 12;
+    larger.disabled = preferred >= 36;
+    if (!chart.isConnected || chart.clientWidth <= 0) {
+      chart.style.setProperty('--chart-size', preferred + 'px');
+      size.value = preferred;
+      return;
+    }
+    const oldSize = parseFloat(getComputedStyle(chart).fontSize);
+    const oldEnd = Math.max(0, chart.scrollHeight - chart.clientHeight);
+    const progress = oldEnd ? chart.scrollTop / oldEnd : 0;
+    const oldTop = chart.scrollTop;
+    const lines = [...chart.querySelectorAll('.chart-line:not(.section)')];
+    const measure = () => lines.reduce((max, line) => Math.max(max, line.getBoundingClientRect().width), 0);
+    const available = () => {
+      const style = getComputedStyle(chart);
+      return Math.max(1, chart.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 2);
+    };
+    chart.style.setProperty('--chart-size', preferred + 'px');
+    let fitted = fittedChartFont(preferred, available(), measure());
+    chart.style.setProperty('--chart-size', fitted + 'px');
+    // Recheck rounding and any changes to scrollbar width.
+    for (let i = 0; i < 2; i++) {
+      const width = measure();
+      const next = fittedChartFont(preferred, available(), width, fitted);
+      if (next >= fitted) break;
+      fitted = next;
+      chart.style.setProperty('--chart-size', fitted + 'px');
+    }
+    if (Math.abs(oldSize - fitted) > .05) {
+      chart.scrollTop = progress * Math.max(0, chart.scrollHeight - chart.clientHeight);
+    } else {
+      chart.scrollTop = oldTop;
+    }
+    size.value = Number(fitted.toFixed(1));
+    size.title = 'Letra ajustada: ' + fitted + ' px · Preferência: ' + preferred + ' px';
   }
+  chart.fitSplitChart = update;
 
   function change(delta) {
     settings.splitFont = Music.clamp((settings.splitFont ?? state.font) + delta, 12, 36);
@@ -856,6 +908,7 @@ function mountSplitPanels(panels) {
       grip.setAttribute('aria-valuemax', String(100 - 12 * (count - index - 1)));
     }
     if (persist) try { localStorage.setItem(key(), JSON.stringify(shares)); } catch {}
+    queueSplitFit();
   }
   function gripAt(index) {
     const grip = element('div', 'split-resize');
@@ -909,7 +962,9 @@ function mountSplitPanels(panels) {
     if (index) nodes.push(gripAt(index - 1));
     nodes.push(panel);
   }
+  for (const chart of container.querySelectorAll('.split-chart')) splitFitObserver?.unobserve(chart);
   container.replaceChildren(...nodes);
+  for (const chart of container.querySelectorAll('.split-chart')) splitFitObserver?.observe(chart);
   container.style.setProperty('--panels', count);
   apply(shares);
   // Replace the previous orientation callback on every mount.
@@ -1972,6 +2027,7 @@ function positionTools() {
   applyDisplay();
 }
 
+window.addEventListener('resize', queueSplitFit);
 mobileLayout.addEventListener('change', () => {
   showLibrary(false);
   positionTools();
