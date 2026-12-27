@@ -9,12 +9,12 @@
   <title>Pasta Musical</title>
   <link rel="icon" type="image/png" href="./assets/mark.png">
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=sidebar-4">
   <script defer src="./music.js?v=chords-2"></script>
   <script defer src="./library.js?v=library-3"></script>
   <script defer src="./google-config.js"></script>
   <script defer src="./drive.js"></script>
-  <script defer src="./app.js?v=library-3"></script>
+  <script defer src="./app.js?v=library-4"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -52,7 +52,7 @@
         <header class="library-scope-header">
           <div class="library-picker">
             <span class="library-picker-icon" data-icon="folder"></span>
-            <h3 id="library-scope-title">Escolher biblioteca</h3>
+            <h3 id="library-scope-title">Biblioteca principal</h3>
             <span data-icon="chevron-down"></span>
             <select id="library-choice" aria-label="Escolher biblioteca"></select>
           </div>
@@ -74,6 +74,7 @@
         <span class="data-icon" data-icon="cloud"></span><span><strong>Dados da biblioteca</strong><small id="sync-status">Conectando…</small></span>
       </button>
     </aside>
+    <div id="library-resize" class="library-resize" role="separator" aria-label="Ajustar largura do menu lateral" aria-orientation="vertical" aria-controls="library" aria-valuemin="180" aria-valuemax="480" aria-valuenow="244" tabindex="0" title="Arraste para ajustar a largura; clique duas vezes para restaurar"></div>
     <button class="overlay" id="overlay" type="button" aria-label="Fechar biblioteca" hidden></button>
 
     <main class="workspace" id="workspace">

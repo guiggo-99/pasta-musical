@@ -464,3 +464,19 @@ body:not(.is-library-home) .practice-side:has(.video-slot:not([hidden])) .video-
 .editor-preview { margin-top: 16px; padding: 12px; border: 1px solid var(--rule); border-radius: 8px; }
 .editor-preview summary { cursor: pointer; }
 #editor-chart { overflow: auto; max-height: 340px; padding-top: 10px; }
+
+/* Largura ajustável da biblioteca (apenas no desktop). */
+:root { --sidebar-default: 244px; --sidebar-current: clamp(180px, var(--sidebar-width, var(--sidebar-default)), min(480px, 45vw, calc(100vw - 350px))); }
+@media (max-width: 1100px) { :root { --sidebar-default: 215px; } }
+@media (max-width: 980px) { :root { --sidebar-default: 196px; } }
+.library-resize { display: none; }
+@media (min-width: 681px) {
+  body:not(.library-collapsed):not(.is-stage):not(.is-split) .layout { grid-template-columns: var(--sidebar-current) minmax(0, 1fr); }
+  body:not(.library-collapsed):not(.is-stage):not(.is-split) .library-resize {
+    display: block; position: fixed; z-index: 4; top: var(--bar); bottom: 0;
+    left: calc(var(--sidebar-current) - 4px); width: 8px; cursor: col-resize; touch-action: none;
+    outline: none; background: transparent;
+  }
+  .library-resize:hover, .library-resize:focus-visible, .resizing-library .library-resize { background: var(--accent); opacity: .65; }
+  .resizing-library { cursor: col-resize; user-select: none; }
+}

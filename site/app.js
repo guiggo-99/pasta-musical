@@ -43,7 +43,7 @@ const starter = {
 };
 let state = Library.normalize(starter);
 const allLibraries = '*';
-let libraryScope = '';
+let libraryScope = allLibraries;
 let readingId = null;
 let stage = false;
 let collection = 'all';
@@ -67,7 +67,7 @@ const sync = Library.synchronize({
   replace: remote => {
     stopPractice();
     state = remote;
-    if (libraryScope !== allLibraries && !state.libraries.some(library => library.id === libraryScope)) libraryScope = '';
+    if (libraryScope !== allLibraries && !state.libraries.some(library => library.id === libraryScope && library.id !== 'principal')) libraryScope = allLibraries;
     if (collection !== 'all' && collection !== 'favorites' && !libraryPlaylists().some(folder => folder.id === collection)) {
       collection = 'all';
     }
@@ -134,6 +134,66 @@ function icon(name, className) {
   node.dataset.icon = name;
   setIcon(node, name);
   return node;
+}
+
+function initLibraryResize() {
+  const grip = find('library-resize');
+  const key = 'pasta-musical-sidebar-width';
+  const root = document.documentElement;
+  const min = 180;
+  const limit = () => Math.max(min, Math.min(480, Math.floor(window.innerWidth * .45), window.innerWidth - 350));
+  const clamp = value => Math.round(Math.min(limit(), Math.max(min, value)));
+  const width = () => shell.library.getBoundingClientRect().width || 244;
+  let drag = null;
+  const updateAria = () => {
+    grip.setAttribute('aria-valuemax', String(limit()));
+    grip.setAttribute('aria-valuenow', String(clamp(width())));
+  };
+  const setWidth = (value, persist = false) => {
+    const next = clamp(value);
+    root.style.setProperty('--sidebar-width', next + 'px');
+    updateAria();
+    if (persist) try { localStorage.setItem(key, String(next)); } catch {}
+  };
+  try {
+    const saved = Number(localStorage.getItem(key));
+    if (Number.isFinite(saved) && saved >= min) setWidth(saved);
+  } catch {}
+  grip.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || mobileLayout.matches) return;
+    event.preventDefault();
+    grip.focus();
+    drag = { id: event.pointerId, startX: event.clientX, startWidth: width() };
+    grip.setPointerCapture(event.pointerId);
+    document.body.classList.add('resizing-library');
+  });
+  grip.addEventListener('pointermove', event => {
+    if (drag?.id === event.pointerId) setWidth(drag.startWidth + event.clientX - drag.startX);
+  });
+  const finish = event => {
+    if (drag?.id !== event.pointerId) return;
+    drag = null;
+    document.body.classList.remove('resizing-library');
+    if (grip.hasPointerCapture(event.pointerId)) grip.releasePointerCapture(event.pointerId);
+    setWidth(width(), true);
+  };
+  grip.addEventListener('pointerup', finish);
+  grip.addEventListener('pointercancel', finish);
+  grip.addEventListener('lostpointercapture', finish);
+  grip.addEventListener('dblclick', () => {
+    root.style.removeProperty('--sidebar-width');
+    try { localStorage.removeItem(key); } catch {}
+    updateAria();
+  });
+  grip.addEventListener('keydown', event => {
+    const target = { ArrowLeft: width() - 16, ArrowRight: width() + 16, Home: min, End: limit() }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    setWidth(target, true);
+  });
+  window.addEventListener('resize', updateAria);
+  grip.addEventListener('focus', updateAria);
+  updateAria();
 }
 
 function newId() {
@@ -226,9 +286,8 @@ function navButton({ id, label, symbol, count, detail }) {
 function renderLibrary() {
   const libraryChoice = find('library-choice');
   libraryChoice.replaceChildren(
-    new Option('Escolher biblioteca', ''),
-    new Option('Todas as bibliotecas', allLibraries),
-    ...state.libraries.map(library => new Option(library.name, library.id))
+    new Option('Biblioteca principal', allLibraries),
+    ...state.libraries.filter(library => library.id !== 'principal').map(library => new Option(library.name, library.id))
   );
   libraryChoice.value = libraryScope;
   const selectedName = libraryChoice.selectedOptions[0].textContent;
@@ -445,7 +504,7 @@ function renderPlayer() {
   renderVideo();
   positionTools();
   if (!hasPage) {
-    find('empty-title').textContent = 'Escolha uma biblioteca';
+    find('empty-title').textContent = 'Biblioteca principal';
     find('empty-message').textContent = 'Você também pode buscar uma cifra em todo o acervo.';
     find('empty-new').hidden = true;
     return;
@@ -462,7 +521,7 @@ function renderPlayer() {
   artist.textContent = song?.artist ?? '';
 
   if (overview) {
-    find('song-title').textContent = library?.name ?? 'Todas as bibliotecas';
+    find('song-title').textContent = library?.name ?? 'Biblioteca principal';
     renderOverview();
     return;
   }
@@ -1828,6 +1887,7 @@ document.addEventListener('visibilitychange', () => {
   if (driveOpen && !document.hidden) sync.check();
 });
 
+initLibraryResize();
 positionTools();
 updateSpeed();
 renderLibrary();
