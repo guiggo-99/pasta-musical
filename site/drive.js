@@ -14,6 +14,26 @@ const GoogleDrive = (() => {
   let account = null;
   let lastFile = null;
   let expiration;
+  const sessionKey = 'pasta-musical-drive-session-v1';
+
+  function clearSession() {
+    try { sessionStorage.removeItem(sessionKey); } catch {}
+  }
+
+  function rememberSession(access, expiresAt, clientId, permissionId) {
+    try { sessionStorage.setItem(sessionKey, JSON.stringify({ access, expiresAt, clientId, permissionId })); } catch {}
+  }
+
+  function readSession(clientId) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(sessionKey) || 'null');
+      if (saved && saved.clientId === clientId && typeof saved.access === 'string' && saved.access
+        && typeof saved.permissionId === 'string' && saved.permissionId && Number.isFinite(saved.expiresAt)
+        && saved.expiresAt > Date.now() + 15_000 && saved.expiresAt <= Date.now() + 60 * 60 * 1000) return saved;
+    } catch {}
+    clearSession();
+    return null;
+  }
 
   class Expired extends Error {}
   class DriveError extends Error {}
@@ -27,6 +47,40 @@ const GoogleDrive = (() => {
     if (!window.isSecureContext || location.protocol === 'file:') {
       notice('Abra o site no endereço HTTPS configurado no Google.', false);
       return;
+    }
+
+    function activate(access, user, expiresAt, persist = true) {
+      account = user;
+      credential = access;
+      clearTimeout(expiration);
+      expiration = setTimeout(() => {
+        credential = null;
+        clearSession();
+        expired();
+      }, Math.max(0, expiresAt - Date.now()));
+      if (persist) rememberSession(access, expiresAt, clientId, user.permissionId);
+      else clearSession();
+    }
+
+    async function restore() {
+      const saved = readSession(clientId);
+      if (!saved) return false;
+      connecting = true;
+      try {
+        const { user } = await (await request(api + '/about?fields=user(permissionId,emailAddress)', {}, saved.access)).json();
+        if (!user?.permissionId || user.permissionId !== saved.permissionId || saved.expiresAt <= Date.now()) throw new Expired();
+        activate(saved.access, user, saved.expiresAt);
+        await connected(user);
+        return true;
+      } catch {
+        clearSession();
+        credential = null;
+        account = null;
+        clearTimeout(expiration);
+        return false;
+      } finally {
+        connecting = false;
+      }
     }
 
     async function authorized(result) {
@@ -50,14 +104,10 @@ const GoogleDrive = (() => {
         if (account && account.permissionId !== user.permissionId) {
           throw new DriveError('Escolha a mesma conta Google para manter o acervo aberto nesta aba.');
         }
-        account = user;
-        credential = next;
         const seconds = Number(result.expires_in);
-        clearTimeout(expiration);
-        expiration = setTimeout(() => {
-          credential = null;
-          expired();
-        }, Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 55 * 60 * 1000);
+        const hasExpiry = Number.isFinite(seconds) && seconds > 0;
+        const expiresAt = Date.now() + (hasExpiry ? Math.min(seconds, 3600) : 55 * 60) * 1000;
+        activate(next, user, expiresAt, hasExpiry);
         await connected(user);
       } catch (error) {
         notice(error instanceof DriveError ? error.message : 'Não foi possível conectar ao Google Drive.');
@@ -66,7 +116,7 @@ const GoogleDrive = (() => {
       }
     }
 
-    function init() {
+    async function init() {
       try {
         oauth = google.accounts.oauth2.initTokenClient({
           client_id: clientId,
@@ -82,7 +132,7 @@ const GoogleDrive = (() => {
                 : 'A janela do Google não concluiu a conexão. Confira os pop-ups e o cabeçalho Cross-Origin-Opener-Policy da hospedagem.');
           }
         });
-        ready();
+        if (!(await restore())) ready();
       } catch {
         notice('Não foi possível iniciar o acesso ao Google. Confira o ID do cliente.', false);
       }
@@ -121,7 +171,11 @@ const GoogleDrive = (() => {
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(60_000)
     });
     if (response.status === 401) {
-      if (access === credential) credential = null;
+      if (access === credential) {
+        credential = null;
+        clearSession();
+        clearTimeout(expiration);
+      }
       throw new Expired();
     }
     if (response.status === 409 || response.status === 412) return response;
@@ -227,6 +281,7 @@ const GoogleDrive = (() => {
   }
 
   function disconnect() {
+    clearSession();
     credential = null;
     account = null;
     lastFile = null;
