@@ -11,10 +11,10 @@
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./style.css?v=sidebar-4">
   <script defer src="./music.js?v=chords-2"></script>
-  <script defer src="./library.js?v=library-3"></script>
+  <script defer src="./library.js?v=save-1"></script>
   <script defer src="./google-config.js"></script>
-  <script defer src="./drive.js?v=session-1"></script>
-  <script defer src="./app.js?v=library-4"></script>
+  <script defer src="./drive.js?v=save-1"></script>
+  <script defer src="./app.js?v=save-1"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -36,6 +36,7 @@
       <button class="button button-quiet settings-button" id="open-display" type="button" aria-label="Configurar tela" title="Configurar tela"><span data-icon="layout"></span><span class="header-label">Tela</span></button>
       <button class="icon-button mobile-tools" id="mobile-tools" type="button" aria-label="Ferramentas de ensaio" aria-controls="tools-dialog" aria-haspopup="dialog" data-icon="metronome"></button>
       <button class="button button-primary" id="new-song" type="button" aria-label="Nova cifra"><span data-icon="plus"></span><span class="header-label">Nova cifra</span></button>
+      <button class="button button-quiet" id="save-now" type="button" aria-label="Salvar alterações no Google Drive" title="Salvar alterações no Google Drive"><span data-icon="upload"></span><span class="header-label" id="save-now-label">Salvar</span></button>
       <button class="button button-quiet google-menu" id="google-menu" type="button" aria-label="Dados do Google Drive" title="Dados do Google Drive"><span data-icon="cloud"></span><span class="header-label">Drive</span></button>
     </div>
   </header>

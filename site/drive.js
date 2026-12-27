@@ -288,5 +288,5 @@ const GoogleDrive = (() => {
     clearTimeout(expiration);
   }
 
-  return { start, connect, read, write, openFile, disconnect, Expired, DriveError };
+  return { start, connect, read, write, openFile, disconnect, accountKey: () => account?.permissionId ?? null, Expired, DriveError };
 })();

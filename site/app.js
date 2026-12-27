@@ -97,6 +97,11 @@ const syncLabels = {
 function showSyncStatus(type, detail) {
   const [label, description] = syncLabels[type];
   find('sync-status').textContent = label;
+  const saveButton = find('save-now');
+  saveButton.dataset.saveState = type;
+  saveButton.setAttribute('aria-busy', String(type === 'writing' || type === 'connecting'));
+  saveButton.title = 'Salvar alterações no Google Drive — ' + label;
+  find('save-now-label').textContent = type === 'writing' ? 'Salvando…' : 'Salvar';
   find('open-data').dataset.sync = type;
   find('sync-description').textContent = detail || description;
   find('retry-sync').hidden = type !== 'local';
@@ -1342,15 +1347,16 @@ function finishDeletion() {
     state.songs = state.songs.filter(song => song.id !== id);
     for (const folder of state.folders) folder.songIds = folder.songIds.filter(songId => songId !== id);
     delete state.practice[id];
+    saveLibrary();
     selectCollection(collection);
     notify('Cifra excluída.');
   } else {
     if (shell.folderDialog.open) shell.folderDialog.close();
     state.folders = state.folders.filter(folder => folder.id !== id);
+    saveLibrary();
     selectCollection('all');
     notify('Playlist excluída.');
   }
-  saveLibrary();
 }
 
 let scrollRunning = false;
@@ -1848,6 +1854,20 @@ for (const [id, name] of [['display-metro', 'metronome'], ['display-scroll', 'sc
   });
 }
 find('open-data').addEventListener('click', () => find('data-dialog').showModal());
+find('save-now').addEventListener('click', async () => {
+  const button = find('save-now');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    if (await sync.saveNow()) notify('Salvo no Drive.');
+    else {
+      if (!find('data-dialog').open) find('data-dialog').showModal();
+      notify('Ainda não foi salvo. Confira a conexão ou revise as versões.');
+    }
+  } finally {
+    button.disabled = false;
+  }
+});
 find('google-menu').addEventListener('click', () => {
   if (!find('data-dialog').open) find('data-dialog').showModal();
 });

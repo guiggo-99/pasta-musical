@@ -200,92 +200,174 @@ const Library = (() => {
     let revision = null;
     let dirty = false;
     let loaded = false;
-    let checking = false;
-    let writing = false;
     let conflict = false;
     let expired = false;
     let generation = 0;
     let timer;
+    let checkTask = null;
+    let writeTask = null;
+    let draftChecked = false;
+    const draftKey = 'pasta-musical-pending-acervo-v1';
+
+    function pending() {
+      const account = GoogleDrive.accountKey();
+      if (!account) return null;
+      try {
+        const record = JSON.parse(sessionStorage.getItem(draftKey) || 'null');
+        if (record?.account === account && (record.revision === null || typeof record.revision === 'string')) {
+          return { revision: record.revision, state: inspectBackup(record.data) };
+        }
+      } catch {}
+      return null;
+    }
+
+    function persistDraft() {
+      if (!dirty) return;
+      const account = GoogleDrive.accountKey();
+      if (!account) return;
+      try {
+        sessionStorage.setItem(draftKey, JSON.stringify({ account, revision, data: copy(current()) }));
+      } catch {}
+    }
+
+    function clearDraft() {
+      try {
+        const record = JSON.parse(sessionStorage.getItem(draftKey) || 'null');
+        if (record?.account === GoogleDrive.accountKey()) sessionStorage.removeItem(draftKey);
+      } catch {}
+    }
 
     function expire() {
       expired = true;
       loaded = false;
+      persistDraft();
       status('expired');
     }
 
     function failure(error) {
       loaded = false;
+      persistDraft();
       if (error instanceof GoogleDrive.Expired) expire();
       else status('local', error instanceof GoogleDrive.DriveError ? error.message : '');
     }
 
-    async function write() {
-      if (!loaded || !dirty || writing || checking || conflict) return;
-      writing = true;
+    function write() {
+      if (writeTask) return writeTask;
+      if (!loaded || !dirty || checkTask || conflict || expired) return Promise.resolve(!dirty && loaded && !conflict);
       const snapshot = generation;
       status('writing');
-      try {
-        const result = await GoogleDrive.write(revision, current());
-        if (result.conflict) {
-          conflict = true;
-          status('conflict');
-          return;
+      persistDraft();
+      writeTask = (async () => {
+        try {
+          const result = await GoogleDrive.write(revision, current());
+          if (result.conflict) {
+            conflict = true;
+            status('conflict');
+            return false;
+          }
+          revision = result.revision;
+          dirty = generation !== snapshot;
+          if (dirty) persistDraft(); else clearDraft();
+          status(dirty ? 'writing' : 'saved');
+          return true;
+        } catch (error) {
+          failure(error);
+          return false;
         }
-        revision = result.revision;
-        dirty = generation !== snapshot;
-        status(dirty ? 'writing' : 'saved');
-      } catch (error) {
-        failure(error);
-      } finally {
-        writing = false;
-        if (loaded && dirty && !conflict) schedule();
-      }
+      })().finally(() => {
+        writeTask = null;
+        if (loaded && dirty && !conflict && !expired) schedule();
+      });
+      return writeTask;
     }
 
     function schedule() {
       clearTimeout(timer);
-      timer = setTimeout(write, 500);
+      timer = setTimeout(write, 200);
     }
 
-    async function check(discard = false) {
-      if (checking || writing || (conflict && !discard)) return loaded;
-      checking = true;
+    function check(discard = false) {
+      if (checkTask) return checkTask;
+      if (writeTask) return writeTask.then(() => check(discard));
+      if (conflict && !discard) return Promise.resolve(loaded);
       status('connecting');
-      try {
-        const remote = await GoogleDrive.read();
-        expired = false;
-        if (!discard && dirty && remote.revision !== revision) {
-          conflict = true;
-          status('conflict');
-          return loaded;
+      checkTask = (async () => {
+        try {
+          const remote = await GoogleDrive.read();
+          expired = false;
+          if (!draftChecked && !discard && !dirty) {
+            draftChecked = true;
+            const draft = pending();
+            if (draft) {
+              if (remote.state && copy(remote.state) === copy(draft.state)) {
+                clearDraft();
+              } else {
+                replace(draft.state);
+                revision = draft.revision;
+                dirty = true;
+                generation++;
+                if (remote.revision !== draft.revision) {
+                  loaded = true;
+                  conflict = true;
+                  status('conflict');
+                  return true;
+                }
+              }
+            }
+          }
+          if (!discard && dirty && remote.revision !== revision) {
+            conflict = true;
+            loaded = true;
+            status('conflict');
+            return true;
+          }
+          if (remote.state && (discard || (!dirty && remote.revision !== revision))) replace(remote.state);
+          if (discard) {
+            dirty = false;
+            draftChecked = true;
+            clearDraft();
+          }
+          loaded = true;
+          conflict = false;
+          revision = remote.revision;
+          status(dirty ? 'writing' : revision === null ? 'ready' : 'saved');
+          if (dirty) persistDraft();
+        } catch (error) {
+          failure(error);
         }
-        if (remote.state && (discard || (!dirty && remote.revision !== revision))) replace(remote.state);
-        if (discard) dirty = false;
-        loaded = true;
-        conflict = false;
-        revision = remote.revision;
-        status(dirty ? 'writing' : revision === null ? 'ready' : 'saved');
-        if (dirty) schedule();
-      } catch (error) {
-        failure(error);
-      } finally {
-        checking = false;
-      }
-      return loaded;
+        return loaded;
+      })().finally(() => {
+        checkTask = null;
+        if (loaded && dirty && !conflict && !expired) schedule();
+      });
+      return checkTask;
     }
 
     function change() {
       generation++;
       dirty = true;
+      persistDraft();
       if (expired) status('expired');
       else if (conflict) status('conflict');
       else if (loaded) {
         status('writing');
         schedule();
-      } else if (!checking) status('local');
+      } else if (!checkTask) status('local');
     }
 
-    return { change, check, expire, hasUnsaved: () => dirty, useAccount: () => check(true) };
+    async function saveNow() {
+      clearTimeout(timer);
+      if (writeTask) await writeTask;
+      if (checkTask) await checkTask;
+      if (!loaded && !expired && !conflict) await check();
+      while (loaded && !expired && !conflict && dirty) {
+        clearTimeout(timer);
+        if (!(await write())) break;
+      }
+      return loaded && !dirty && !conflict && !expired;
+    }
+
+    return { change, check, expire, saveNow, hasUnsaved: () => dirty, useAccount: () => check(true) };
   }
 
   return { normalize, synchronize, copy, merge, inspectBackup, validSource, validCover, youtube };
