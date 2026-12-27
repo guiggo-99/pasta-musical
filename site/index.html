@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101010">
+  <meta name="description" content="Organize suas cifras e ensaie com transposição, rolagem automática e metrônomo.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com; frame-src https://accounts.google.com/gsi/ https://www.youtube-nocookie.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; form-action 'self'">
+  <title>Pasta Musical</title>
+  <link rel="icon" type="image/png" href="./assets/mark.png">
+  <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./music.js?v=chords-2"></script>
+  <script defer src="./library.js?v=chords-2"></script>
+  <script defer src="./google-config.js"></script>
+  <script defer src="./drive.js"></script>
+  <script defer src="./app.js?v=chords-2"></script>
+</head>
+<body class="google-locked">
+  <main id="google-login" class="login-page">
+    <div class="login-card">
+      <div class="brand"><img class="brand-mark" src="./assets/mark.png" alt="" width="43" height="43"><span>Pasta<span class="brand-accent"> Musical</span></span></div>
+      <h1>Seu acervo no Google Drive</h1>
+      <p id="google-login-status" role="status">Conecte sua conta Google para abrir e salvar suas cifras.</p>
+      <button id="google-connect" class="button button-primary" type="button" disabled>Conectar Google Drive</button>
+      <noscript><p>Ative o JavaScript para conectar ao Google Drive.</p></noscript>
+    </div>
+  </main>
+  <a class="skip-link" href="#workspace">Ir para a cifra</a>
+  <header class="topbar">
+    <button class="icon-button library-toggle" id="toggle-library" type="button" aria-label="Abrir biblioteca" aria-expanded="false" aria-controls="library" data-icon="menu"></button>
+    <button class="brand" id="home" type="button" aria-label="Pasta Musical, todas as cifras">
+      <img class="brand-mark" src="./assets/mark.png" alt="" width="42" height="42"><span>Pasta<span class="brand-accent"> Musical</span></span>
+    </button>
+    <div class="header-actions">
+      <button class="button button-quiet settings-button" id="open-display" type="button" aria-label="Configurar tela" title="Configurar tela"><span data-icon="layout"></span><span class="header-label">Tela</span></button>
+      <button class="icon-button mobile-tools" id="mobile-tools" type="button" aria-label="Ferramentas de ensaio" aria-controls="tools-dialog" aria-haspopup="dialog" data-icon="metronome"></button>
+      <button class="button button-primary" id="new-song" type="button" aria-label="Nova cifra"><span data-icon="plus"></span><span class="header-label">Nova cifra</span></button>
+      <button class="button button-quiet google-menu" id="google-menu" type="button" aria-label="Dados do Google Drive" title="Dados do Google Drive"><span data-icon="cloud"></span><span class="header-label">Drive</span></button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="library" id="library" aria-label="Biblioteca">
+      <label class="search global-search"><span data-icon="search"></span><input type="search" id="search" placeholder="Buscar cifras" aria-label="Buscar cifras em todas as bibliotecas" aria-controls="global-search-results"></label>
+      <div class="search-results" id="global-search-results" aria-label="Resultados em todas as bibliotecas" hidden></div>
+      <div class="section-heading library-heading">
+        <h2 class="eyebrow">Bibliotecas</h2>
+        <button class="icon-button small" id="new-library" type="button" aria-label="Nova biblioteca" title="Nova biblioteca" data-icon="plus"></button>
+      </div>
+      <section class="library-scope" aria-labelledby="library-scope-title">
+        <header class="library-scope-header">
+          <div class="library-picker">
+            <span class="library-picker-icon" data-icon="folder"></span>
+            <h3 id="library-scope-title">Escolher biblioteca</h3>
+            <span data-icon="chevron-down"></span>
+            <select id="library-choice" aria-label="Escolher biblioteca"></select>
+          </div>
+          <button class="icon-button small" id="edit-library" type="button" hidden aria-label="Editar biblioteca" title="Editar biblioteca" data-icon="edit"></button>
+        </header>
+        <div class="library-scope-content" id="library-scope-content" hidden>
+          <nav id="library-nav" class="library-nav" aria-labelledby="library-scope-title"></nav>
+          <section class="library-section" aria-labelledby="library-playlists-title">
+            <div class="section-heading"><h4 class="eyebrow" id="library-playlists-title">Playlists</h4><button class="icon-button small" id="new-folder" type="button" aria-label="Nova playlist" title="Nova playlist" data-icon="plus"></button></div>
+            <div id="folders" class="library-nav"></div>
+          </section>
+          <section class="library-section song-section" aria-labelledby="library-songs-title">
+            <div class="section-heading"><h4 class="eyebrow" id="library-songs-title">Cifras</h4><span class="song-count" id="song-count"></span></div>
+            <div id="songs" class="songs"></div>
+          </section>
+        </div>
+      </section>
+      <button type="button" class="data-button" id="open-data" hidden>
+        <span class="data-icon" data-icon="cloud"></span><span><strong>Dados da biblioteca</strong><small id="sync-status">Conectando…</small></span>
+      </button>
+    </aside>
+    <button class="overlay" id="overlay" type="button" aria-label="Fechar biblioteca" hidden></button>
+
+    <main class="workspace" id="workspace">
+      <div class="breadcrumb">
+        <span data-icon="library"></span><span id="active-library-name">Biblioteca principal</span><span data-icon="chevron-right"></span><strong id="collection-name">Todas as cifras</strong>
+        <button type="button" class="icon-button small folder-action" id="edit-folder" aria-label="Editar playlist" title="Editar playlist" data-icon="edit" hidden></button>
+      </div>
+
+      <div id="empty-workspace" class="empty-workspace" hidden>
+        <span class="empty-icon" data-icon="music"></span>
+        <h1 id="empty-title"></h1>
+        <p id="empty-message"></p>
+        <button class="button button-primary" id="empty-new" type="button"><span data-icon="plus"></span>Nova cifra</button>
+      </div>
+
+      <div id="player">
+        <section class="hero" aria-labelledby="song-title">
+          <div class="hero-content">
+            <div id="song-category" class="hero-label">Cifra de exemplo</div>
+            <h1 id="song-title"></h1>
+            <p id="song-artist"></p>
+            <div class="hero-meta" id="hero-meta"><span id="original-key"></span><i></i><span id="song-tempo"></span><a id="song-source" class="source-link" target="_blank" rel="noopener noreferrer" hidden>Fonte da cifra</a></div>
+          </div>
+          <button type="button" class="button hero-edit" id="edit-library-cover" hidden><span data-icon="edit"></span>Editar capa</button>
+          <button type="button" class="hero-favorite" id="favorite" aria-label="Favoritar cifra" title="Favoritar cifra" aria-pressed="false" data-icon="heart"></button>
+        </section>
+
+        <nav id="playlist-nav" class="playlist-reader-nav" aria-label="Sequência da playlist" hidden>
+          <span id="playlist-position"></span>
+          <button id="playlist-prev" class="button button-outline" type="button">Anterior</button>
+          <button id="playlist-next" class="button button-outline" type="button">Próxima</button>
+        </nav>
+        <div class="practice-grid">
+          <section id="library-overview" class="paper library-overview" aria-labelledby="overview-title" hidden>
+            <div class="paper-heading"><h2 id="overview-title">Cifras</h2></div>
+            <div class="overview-songs" id="overview-songs"></div>
+          </section>
+          <section id="song-paper" class="paper" aria-labelledby="sheet-title">
+            <div class="paper-heading">
+              <h2 id="sheet-title" tabindex="-1"><span data-icon="file"></span><span id="sheet-label">Cifra</span></h2>
+              <div class="paper-actions" id="sheet-actions">
+                <button type="button" class="button stage-button" id="toggle-stage" aria-pressed="false"><span data-icon="expand"></span><span id="stage-label">Modo palco</span></button>
+                <button type="button" class="button button-quiet" id="open-split"><span data-icon="columns"></span>Dividir tela</button>
+                <button type="button" class="button button-quiet" id="back-library">Acervo</button>
+                <button type="button" class="button button-quiet" id="edit-song"><span data-icon="edit"></span>Editar cifra</button>
+              </div>
+            </div>
+            <div class="practice-toolbar" aria-label="Controles da cifra">
+              <div class="toolbar-unit">
+                <span id="key-label">Tom</span>
+                <div class="stepper" role="group" aria-labelledby="key-label">
+                  <button type="button" id="lower-key" aria-label="Baixar um semitom" title="Baixar um semitom" data-icon="minus"></button>
+                  <select class="key-value" id="key-value" aria-label="Escolher tonalidade"></select>
+                  <button type="button" id="raise-key" aria-label="Subir um semitom" title="Subir um semitom" data-icon="plus"></button>
+                </div>
+              </div>
+              <div class="toolbar-unit text-unit">
+                <span id="font-label">Letra</span>
+                <div class="stepper" role="group" aria-labelledby="font-label">
+                  <button type="button" id="smaller-text" aria-label="Diminuir tamanho da letra">A−</button>
+                  <output id="font-value" aria-label="Tamanho da letra">16</output>
+                  <button type="button" id="larger-text" aria-label="Aumentar tamanho da letra">A+</button>
+                </div>
+              </div>
+              <button type="button" class="button reading-button degrees-button" id="toggle-degrees" aria-pressed="false" title="Mostrar graus dos acordes">Graus</button>
+              <button type="button" class="button reading-button" id="reader-scroll" aria-pressed="false"><span data-icon="play"></span><span id="reader-scroll-label">Rolar</span></button>
+            </div>
+            <p class="degrees-note" id="degrees-note" hidden>Os graus seguem a escala maior ou menor natural do tom. O número após a barra indica o grau do baixo.</p>
+            <div id="chart" class="chart" aria-label="Acordes e letra"></div>
+          </section>
+
+          <aside class="practice-side" id="practice-side" aria-label="Ferramentas de ensaio">
+            <div class="tools" id="practice-tools">
+            <section class="tool-card metronome" aria-labelledby="metronome-title">
+              <h2 id="metronome-title"><span class="tool-icon" data-icon="metronome"></span>Metrônomo</h2>
+              <div class="tempo-control">
+                <button type="button" class="round-button" id="slower-tempo" aria-label="Diminuir BPM" data-icon="minus"></button>
+                <label class="tempo-readout"><input id="tempo" type="number" min="30" max="300" step="1" value="84" aria-label="Andamento em BPM"><span>BPM</span></label>
+                <button type="button" class="round-button" id="faster-tempo" aria-label="Aumentar BPM" data-icon="plus"></button>
+              </div>
+              <div class="beats" id="beats" aria-hidden="true"></div>
+              <div class="meter-row">
+                <label for="meter">Compasso</label>
+                <select id="meter">
+                  <option value="2">2/4</option><option value="3">3/4</option><option value="4" selected>4/4</option><option value="6">6/8</option>
+                </select>
+              </div>
+              <div class="metro-actions">
+                <button type="button" class="button button-primary" id="toggle-metro" aria-pressed="false"><span data-icon="play"></span><span id="metro-label">Iniciar</span></button>
+                <button type="button" class="button button-quiet tap-button" id="tap" title="Toque várias vezes no ritmo desejado" aria-label="Marcar o BPM com toques">Tap</button>
+              </div>
+            </section>
+            <section class="tool-card scroll-card" aria-labelledby="scroll-title">
+              <h2 id="scroll-title"><span class="tool-icon" data-icon="scroll"></span>Rolagem automática</h2>
+              <label class="speed-label" for="speed">Velocidade <output id="speed-value">3 / 8</output></label>
+              <input type="range" id="speed" min="1" max="8" value="3">
+              <p class="field-help" id="scroll-overview-tip" hidden>Abra uma cifra para iniciar a rolagem.</p>
+              <button type="button" class="button button-outline" id="toggle-scroll" aria-pressed="false"><span data-icon="play"></span><span id="scroll-label">Iniciar rolagem</span></button>
+            </section>
+            </div>
+            <section class="tool-card video-card" id="video-card" aria-labelledby="video-title" hidden>
+              <h2 id="video-title"><span class="tool-icon" data-icon="video"></span>YouTube</h2>
+              <p class="field-help" id="video-description"></p>
+              <div id="video-slot" class="video-slot" hidden></div>
+              <div class="video-actions">
+                <button type="button" class="button button-primary" id="toggle-video" hidden><span data-icon="play"></span><span id="toggle-video-label">Reproduzir</span></button>
+                <button type="button" class="button button-outline" id="edit-video" hidden>Adicionar link</button>
+                <a class="button button-quiet" id="open-video" target="_blank" rel="noopener noreferrer" hidden>Abrir no YouTube</a>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </div>
+      <section id="split-view" aria-labelledby="split-title" hidden>
+        <div class="split-heading">
+          <h1 id="split-title">Leitura dividida</h1>
+          <div class="paper-actions">
+            <button type="button" class="button reading-button degrees-button" id="split-degrees" aria-pressed="false">Graus</button>
+            <button type="button" class="button button-outline" id="change-split">Escolher cifras</button>
+            <button type="button" class="button button-outline" id="exit-split">Leitura única</button>
+          </div>
+        </div>
+        <div id="split-panels" class="split-panels"></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="display-dialog" aria-labelledby="display-title">
+    <div class="dialog-content">
+      <div class="dialog-heading"><h2 id="display-title">Tela</h2><button class="icon-button" type="button" data-close="display-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <label class="preference"><span><strong>Metrônomo</strong><small>Mostra o painel de andamento.</small></span><input type="checkbox" id="display-metro" role="switch"></label>
+      <label class="preference"><span><strong>Rolagem automática</strong><small>Mostra os controles de rolagem da cifra.</small></span><input type="checkbox" id="display-scroll" role="switch"></label>
+      <label class="preference"><span><strong>YouTube</strong><small>Mostra o player de ensaio.</small></span><input type="checkbox" id="display-video" role="switch"></label>
+      <p class="field-help">Essas escolhas também valem no Modo palco.</p>
+    </div>
+  </dialog>
+
+  <dialog id="data-dialog" aria-labelledby="data-title">
+    <div class="dialog-content">
+      <div class="dialog-heading"><h2 id="data-title">Dados da biblioteca</h2><button class="icon-button" type="button" data-close="data-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <p id="sync-description" class="data-description" role="status"></p>
+      <p id="google-account-name" class="field-help" hidden></p>
+      <div class="data-actions">
+        <button type="button" class="button button-outline" id="retry-sync" hidden>Tentar novamente</button>
+        <button type="button" class="button button-outline" id="google-reconnect" hidden>Reconectar Google Drive</button>
+        <button type="button" class="button button-outline" id="use-account" hidden>Carregar versão do Drive</button>
+      </div>
+      <div class="backup-options">
+        <button type="button" class="button button-primary" id="export-library"><span data-icon="download"></span>Baixar cópia</button>
+        <button type="button" class="button button-outline" id="import-library"><span data-icon="upload"></span>Importar cópia</button>
+        <a id="google-file" class="button button-outline" target="_blank" rel="noopener noreferrer" hidden>Abrir arquivo no Drive</a>
+        <button id="google-disconnect" class="button button-quiet" type="button">Sair</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="tools-dialog" aria-labelledby="tools-title">
+    <div class="dialog-heading"><h2 id="tools-title">Ferramentas de ensaio</h2><button class="icon-button" type="button" data-close="tools-dialog" aria-label="Fechar" data-icon="close"></button></div>
+    <div id="mobile-tool-slot"></div>
+  </dialog>
+
+  <dialog id="split-dialog" aria-labelledby="split-form-title">
+    <form id="split-form">
+      <div class="dialog-heading"><h2 id="split-form-title">Dividir tela</h2><button class="icon-button" type="button" data-close="split-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <label class="search"><span data-icon="search"></span><input id="split-search" type="search" placeholder="Buscar cifras" aria-label="Buscar cifras para leitura dividida"></label>
+      <fieldset>
+        <legend>Escolha até três cifras <span id="split-count"></span></legend>
+        <div class="choice-list" id="split-choices"></div>
+      </fieldset>
+      <div class="dialog-actions">
+        <button class="button button-quiet" type="button" data-close="split-dialog">Cancelar</button>
+        <button class="button button-primary" id="show-split" type="submit">Abrir cifras</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="song-dialog" aria-labelledby="song-form-title">
+    <form id="song-form">
+      <div class="dialog-heading"><h2 id="song-form-title">Nova cifra</h2><button class="icon-button" type="button" data-close="song-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <section id="song-paste-step">
+        <label class="chart-label">Cole sua cifra
+          <textarea id="song-paste-text" rows="12" maxlength="120000" placeholder="Cole o título, o artista, o tom e a cifra completa." aria-describedby="song-paste-status"></textarea>
+        </label>
+        <p class="field-help" id="song-paste-status" role="status">Ao colar, os campos serão preenchidos para você revisar.</p>
+        <div class="data-actions">
+          <button class="button button-primary" type="button" id="prepare-pasted-song">Continuar para editar</button>
+          <button class="button button-quiet" type="button" id="manual-song">Preencher manualmente</button>
+        </div>
+      </section>
+      <div id="song-edit-fields">
+      <div class="fields">
+        <label>Título<input name="title" maxlength="120" required></label>
+        <label>Artista <span class="optional">(opcional)</span><input name="artist" maxlength="120"></label>
+        <label>Tom original<select name="originalKey" id="song-original-key" required><option value="">Selecionar tom</option></select></label>
+        <label>Tom dos acordes no texto<select name="key" id="song-key" required><option value="">Selecionar tom</option></select></label>
+        <label>Andamento (BPM)<input name="bpm" type="number" min="30" max="300" value="84" required></label>
+      </div>
+      <label class="chart-label">Biblioteca<select id="song-library"></select></label>
+      <label class="chart-label">Link da fonte <span class="optional">(opcional)</span><input name="source" type="url" maxlength="2048" placeholder="https://www.cifraclub.com.br/…"></label>
+      <p class="field-help">Guarde o endereço da fonte para consulta. Para importar o conteúdo, selecione um arquivo ou cole o texto abaixo.</p>
+      <div class="data-actions">
+        <button class="button button-outline" type="button" id="import-song-file">Importar cifra de arquivo</button>
+        <button class="button button-outline" type="button" id="organize-song-text">Organizar texto colado</button>
+        <input type="file" id="song-import-file" accept=".txt,.cho,.chordpro,.pro,text/plain" hidden>
+      </div>
+      <p class="field-help" id="song-import-status" role="status">Arquivos TXT e ChordPro. Revise título, artista e tonalidade após importar.</p>
+      <label class="chart-label">Letra e acordes
+        <textarea name="chart" rows="10" maxlength="120000" placeholder="G          D/F#&#10;A primeira linha da canção" required aria-describedby="chart-help"></textarea>
+      </label>
+      <p class="field-help" id="chart-help">Cole ou escreva a cifra com os acordes numa linha própria ou use colchetes em acordes junto à letra, como [Am] e [D/F#].</p>
+      <fieldset class="edit-transpose">
+        <legend>Transpor os acordes</legend>
+        <div class="edit-transpose-row">
+          <label>Tom de destino<select id="edit-target-key"></select></label>
+          <button class="button button-outline" id="apply-song-transpose" type="button" disabled>Aplicar</button>
+        </div>
+        <p class="field-help" id="edit-transpose-status" role="status">O tom dos acordes informa a tonalidade atual do texto. Aplicar transpõe os acordes para o destino escolhido.</p>
+      </fieldset>
+      <details class="editor-preview" id="editor-preview">
+        <summary>Prévia da cifra</summary>
+        <p class="field-help" id="editor-preview-key"></p>
+        <div class="chart" id="editor-chart"></div>
+      </details>
+      <fieldset id="membership"><legend>Adicionar às playlists</legend><div id="song-folders"></div></fieldset>
+      <div class="dialog-actions">
+        <button class="button button-danger" type="button" id="delete-song" hidden>Excluir cifra</button>
+        <button class="button button-quiet" type="button" data-close="song-dialog">Cancelar</button>
+        <button class="button button-primary" type="submit">Salvar cifra</button>
+      </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="library-dialog" aria-labelledby="library-form-title">
+    <form id="library-form">
+      <div class="dialog-heading"><h2 id="library-form-title">Nova biblioteca</h2><button class="icon-button" type="button" data-close="library-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <label>Nome da biblioteca<input name="name" maxlength="80" required placeholder="Ex. Bossa Nova"></label>
+      <label class="chart-label">Imagem da capa<input type="file" id="library-cover-file" accept="image/jpeg,image/png,image/webp" aria-describedby="library-cover-help"></label>
+      <p class="field-help" id="library-cover-help" role="status">Use JPG, PNG ou WebP, até 12 MB. Imagens horizontais funcionam melhor.</p>
+      <img class="library-cover-preview" id="library-cover-preview" alt="Prévia da capa" hidden>
+      <button class="button button-quiet" id="remove-library-cover" type="button" hidden>Remover capa</button>
+      <div class="dialog-actions">
+        <button class="button button-quiet" type="button" data-close="library-dialog">Cancelar</button>
+        <button class="button button-primary" id="save-library" type="submit">Salvar biblioteca</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="video-dialog" aria-labelledby="video-form-title">
+    <form id="video-form">
+      <div class="dialog-heading"><h2 id="video-form-title">Referência do YouTube</h2><button class="icon-button" type="button" data-close="video-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <p class="field-help" id="video-owner"></p>
+      <label class="chart-label">Link do YouTube<input type="url" name="link" maxlength="2048" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off"></label>
+      <p class="field-help" id="video-form-help" role="status"></p>
+      <div class="dialog-actions">
+        <button class="button button-quiet" type="button" data-close="video-dialog">Cancelar</button>
+        <button class="button button-primary" type="submit">Salvar link</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="folder-dialog" aria-labelledby="folder-form-title">
+    <form id="folder-form">
+      <div class="dialog-heading"><h2 id="folder-form-title">Nova playlist</h2><button class="icon-button" type="button" data-close="folder-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <label>Nome da playlist<input name="name" maxlength="80" required placeholder="Ex. Ensaio de sábado"></label>
+      <label class="chart-label">Biblioteca<select id="playlist-library"></select></label>
+      <fieldset id="folder-order-block" hidden>
+        <legend>Ordem da apresentação</legend>
+        <ol id="folder-order" class="folder-order"></ol>
+      </fieldset>
+      <fieldset id="folder-membership"><legend>Adicionar cifras</legend><div id="folder-songs"></div></fieldset>
+      <div class="dialog-actions">
+        <button class="button button-danger" type="button" id="delete-folder" hidden>Excluir playlist</button>
+        <button class="button button-quiet" type="button" data-close="folder-dialog">Cancelar</button>
+        <button class="button button-primary" type="submit">Salvar playlist</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <div class="dialog-heading"><h2 id="confirm-title">Confirmar exclusão</h2></div>
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button class="button button-quiet" value="cancel" autofocus>Cancelar</button>
+        <button class="button button-solid-danger" value="delete">Excluir</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="toast" role="status" id="toast" hidden></div>
+</body>
+</html>

@@ -1,0 +1,1838 @@
+'use strict';
+
+const icons = {
+  video: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>',
+  music: '<path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="18" cy="16" rx="3" ry="2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
+  library: '<path d="M4 5h4v14H4zM10 5h4v14h-4zM16 6l3-1 3 13-3 1z"/>',
+  file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8m-8 4h5"/>',
+  heart: '<path d="M20.8 8.7c0 4.5-8.8 9.9-8.8 9.9S3.2 13.2 3.2 8.7a4.5 4.5 0 0 1 8.8-1.3 4.5 4.5 0 0 1 8.8 1.3Z"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  'chevron-right': '<path d="m9 6 6 6-6 6"/>',
+  edit: '<path d="m13.5 6.5 4 4M5 19l4.5-.9 10-10a2.8 2.8 0 0 0-4-4l-10 10z"/>',
+  play: '<path d="M8 5.5v13L19 12z" fill="currentColor" stroke-width="1.2"/>',
+  pause: '<path d="M9 6v12m6-12v12" stroke-width="2.6"/>',
+  metronome: '<path d="M6 21h12a1 1 0 0 0 1-1.25L14.5 4h-5L5 19.75A1 1 0 0 0 6 21ZM8 17h8m-4 0 7-10"/>',
+  scroll: '<rect x="6" y="3" width="12" height="18" rx="5"/><path d="M12 7v4"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  columns: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14m6-14v14"/>',
+  'chevron-up': '<path d="m6 15 6-6 6 6"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  layout: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M6.5 8h4m-4 4h4m-4 4h4"/>',
+  expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
+  collapse: '<path d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/>',
+  cloud: '<path d="M7 16h10a4 4 0 0 0 .4-8 5.4 5.4 0 0 0-10.1.9A3.6 3.6 0 0 0 7 16Z"/>',
+  download: '<path d="M12 3v12m-4-4 4 4 4-4m-11 5v4h14v-4"/>',
+  upload: '<path d="M12 15V3m-4 4 4-4 4 4m-11 9v4h14v-4"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>'
+};
+
+const find = id => document.getElementById(id);
+const mobileLayout = window.matchMedia('(max-width: 680px)');
+const shell = {
+  songs: find('songs'), folders: find('folders'), library: find('library'), search: find('search'),
+  player: find('player'), chart: find('chart'), beats: find('beats'), tempo: find('tempo'),
+  meter: find('meter'), speed: find('speed'), songForm: find('song-form'), folderForm: find('folder-form'),
+  songDialog: find('song-dialog'), folderDialog: find('folder-dialog'), confirmDialog: find('confirm-dialog')
+};
+const starter = {
+  songs: Music.demoSongs, folders: Music.demoFolders, activeId: Music.demoSongs[0].id,
+  font: 16, speed: 3, showDegrees: false, practice: {}
+};
+let state = Library.normalize(starter);
+const allLibraries = '*';
+let libraryScope = '';
+let readingId = null;
+let stage = false;
+let collection = 'all';
+let editingSong = null;
+let editingFolder = null;
+let editingLibrary = null;
+let coverDraft = '';
+let coverRevision = 0;
+let editingVideo = null;
+let mountedVideo = '';
+let folderOrder = [];
+let splitIds = [];
+let splitDraft = [];
+let deletion = null;
+let toastTimer;
+let driveOpen = false;
+let leaving = false;
+
+const sync = Library.synchronize({
+  current: () => state,
+  replace: remote => {
+    stopPractice();
+    state = remote;
+    if (libraryScope !== allLibraries && !state.libraries.some(library => library.id === libraryScope)) libraryScope = '';
+    if (collection !== 'all' && collection !== 'favorites' && !libraryPlaylists().some(folder => folder.id === collection)) {
+      collection = 'all';
+    }
+    if (readingId && !activeSong()) setReadingSong(null);
+    leaveSplit();
+    updateSpeed();
+    renderLibrary();
+    renderPlayer();
+  },
+  status: showSyncStatus
+});
+
+function saveLibrary() {
+  sync.change();
+}
+
+const syncLabels = {
+  connecting: ['Conectando…', 'Conferindo seu acervo no Google Drive.'],
+  writing: ['Salvando…', 'Enviando as alterações para o Google Drive.'],
+  ready: ['Drive conectado', 'O arquivo do acervo será criado quando você fizer a primeira alteração.'],
+  saved: ['Salvo no Drive', 'O acervo no Google Drive está atualizado.'],
+  local: ['Alterações nesta aba', 'Tente conectar de novo ou baixe uma cópia antes de fechar a aba.'],
+  expired: ['Reconecte o Drive', 'Reconecte sua conta para enviar alterações pendentes.'],
+  conflict: ['Revisar versões', 'O Drive recebeu alterações em outro dispositivo. Baixe uma cópia desta versão antes de carregar a versão do Drive.']
+};
+
+function showSyncStatus(type, detail) {
+  const [label, description] = syncLabels[type];
+  find('sync-status').textContent = label;
+  find('open-data').dataset.sync = type;
+  find('sync-description').textContent = detail || description;
+  find('retry-sync').hidden = type !== 'local';
+  find('google-reconnect').hidden = type !== 'expired' && type !== 'local';
+  find('use-account').hidden = type !== 'conflict';
+  const link = find('google-file');
+  const fileUrl = GoogleDrive.openFile();
+  link.hidden = !fileUrl;
+  if (fileUrl) link.href = fileUrl;
+  if (!driveOpen) find('google-login-status').textContent = detail || description;
+}
+
+function notify(message) {
+  const toast = find('toast');
+  clearTimeout(toastTimer);
+  toast.textContent = message;
+  toast.hidden = false;
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 3600);
+}
+
+function setIcon(node, name) {
+  node.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + icons[name] + '</svg>';
+}
+
+function element(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content !== undefined) node.textContent = content;
+  if (tag === 'button') node.type = 'button';
+  return node;
+}
+
+function icon(name, className) {
+  const node = element('span', className);
+  node.dataset.icon = name;
+  setIcon(node, name);
+  return node;
+}
+
+function newId() {
+  return typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : Array.from(crypto.getRandomValues(new Uint32Array(4)), number => number.toString(36)).join('-');
+}
+
+function libraryName(id) {
+  return state.libraries.find(library => library.id === id)?.name ?? '';
+}
+
+function librarySongs(scope = libraryScope) {
+  return scope === allLibraries ? state.songs : state.songs.filter(song => song.libraryId === scope);
+}
+
+function libraryPlaylists(scope = libraryScope) {
+  return scope === allLibraries ? state.folders : state.folders.filter(folder => folder.libraryId === scope);
+}
+
+function activeSong() {
+  return state.songs.find(song => song.id === readingId);
+}
+
+function setReadingSong(id) {
+  readingId = id;
+  state.activeId = id;
+  const song = activeSong();
+  if (song) state.activeLibraryId = song.libraryId;
+}
+
+function availableSplitSongs() {
+  const songs = librarySongs(libraryScope || allLibraries);
+  const song = activeSong();
+  return song && !songs.includes(song) ? [song, ...songs] : songs;
+}
+
+function toneLabel(song) {
+  return 'Tom ' + Music.label(Music.transposeKey(song.key, state.practice[song.id]?.offset ?? 0));
+}
+
+function songPractice(song) {
+  return state.practice[song.id] ??= { offset: 0, bpm: song.bpm, meter: 4 };
+}
+
+function practice() {
+  const song = activeSong();
+  if (song) return songPractice(song);
+  const library = state.libraries.find(item => item.id === libraryScope);
+  if (library) return library.practice ??= { bpm: 84, meter: 4 };
+  return state.rehearsal;
+}
+
+function isLibraryHome() {
+  return Boolean(libraryScope && !activeSong());
+}
+
+function workingLibrary(song = activeSong()) {
+  return state.libraries.find(library => library.id === (song?.libraryId ?? libraryScope));
+}
+
+function inCollection() {
+  const songs = librarySongs();
+  if (collection === 'all') return songs;
+  if (collection === 'favorites') return songs.filter(song => song.favorite);
+  const folder = libraryPlaylists().find(item => item.id === collection);
+  const songsById = new Map(songs.map(song => [song.id, song]));
+  return (folder?.songIds ?? []).map(id => songsById.get(id)).filter(Boolean);
+}
+
+function searchable(text) {
+  return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR');
+}
+
+function navButton({ id, label, symbol, count, detail }) {
+  const button = element('button', 'nav-item');
+  button.dataset.collection = id;
+  button.setAttribute('aria-current', String(collection === id));
+  const text = element('span', 'label', label);
+  if (detail) text.append(element('small', '', detail));
+  button.append(icon(symbol), text, element('span', 'nav-count', count));
+  button.addEventListener('click', () => selectCollection(id, true));
+  return button;
+}
+
+function renderLibrary() {
+  const libraryChoice = find('library-choice');
+  libraryChoice.replaceChildren(
+    new Option('Escolher biblioteca', ''),
+    new Option('Todas as bibliotecas', allLibraries),
+    ...state.libraries.map(library => new Option(library.name, library.id))
+  );
+  libraryChoice.value = libraryScope;
+  const selectedName = libraryChoice.selectedOptions[0].textContent;
+  find('library-scope-title').textContent = selectedName;
+  find('edit-library').hidden = !libraryName(libraryScope);
+  find('open-data').hidden = !libraryScope;
+  const nav = find('library-nav');
+  const songs = librarySongs();
+  const folders = libraryPlaylists();
+  nav.replaceChildren(
+    navButton({ id: 'all', label: 'Todas as cifras', symbol: 'library', count: songs.length }),
+    navButton({ id: 'favorites', label: 'Favoritas', symbol: 'heart', count: songs.filter(song => song.favorite).length })
+  );
+  shell.folders.replaceChildren(...folders.map(folder =>
+    navButton({
+      id: folder.id, label: folder.name, symbol: 'folder', count: folder.songIds.length,
+      detail: libraryScope === allLibraries ? libraryName(folder.libraryId) : ''
+    })
+  ));
+  if (!folders.length) shell.folders.append(element('p', 'sidebar-empty', 'Nenhuma playlist criada.'));
+  const folder = folders.find(item => item.id === collection);
+  const playing = activeSong();
+  const showingOutsideCollection = playing && !inCollection().some(song => song.id === playing.id);
+  document.querySelector('.breadcrumb').hidden = !libraryScope && !playing;
+  find('active-library-name').textContent = showingOutsideCollection ? libraryName(playing.libraryId) : selectedName;
+  find('collection-name').textContent = showingOutsideCollection ? 'Cifra'
+    : folder?.name ?? (collection === 'favorites' ? 'Favoritas' : 'Todas as cifras');
+  find('edit-folder').hidden = !folder || !!showingOutsideCollection;
+  updatePlaylistNav();
+  renderSongs();
+  renderGlobalSearch();
+}
+
+function showSongFromMenu(song, focusChart = false) {
+  leaveSplit();
+  stopPractice();
+  setReadingSong(song.id);
+  saveLibrary();
+  renderLibrary();
+  renderPlayer();
+  if (shell.library.classList.contains('is-open')) {
+    showLibrary(false);
+    find('toggle-library').focus();
+  } else if (focusChart) {
+    find('sheet-title').focus({ preventScroll: true });
+  } else {
+    shell.library.querySelector('[data-song="' + CSS.escape(song.id) + '"][aria-current="true"]')?.focus();
+  }
+  window.scrollTo(0, 0);
+}
+
+function renderGlobalSearch() {
+  const query = searchable(shell.search.value.trim());
+  const results = find('global-search-results');
+  results.hidden = !query;
+  find('library-scope-content').hidden = !libraryScope || !!query;
+  results.replaceChildren();
+  if (!query) return;
+
+  for (const song of state.songs) {
+    if (!searchable(song.title + ' ' + song.artist).includes(query)) continue;
+    const button = element('button', 'song-item');
+    button.dataset.song = song.id;
+    button.setAttribute('aria-current', String(readingId === song.id));
+    const label = element('span');
+    label.append(element('strong', '', song.title), element('small', '', libraryName(song.libraryId) + ' · ' + toneLabel(song)));
+    button.append(icon('music', 'song-thumb'), label);
+    button.addEventListener('click', () => showSongFromMenu(song));
+    results.append(button);
+  }
+  if (!results.children.length) results.append(element('p', 'sidebar-empty', 'Nenhuma cifra encontrada.'));
+}
+
+function renderSongs() {
+  const playlist = libraryPlaylists().find(folder => folder.id === collection);
+  const order = inCollection();
+  const positions = new Map(order.map((song, index) => [song.id, index]));
+  find('song-count').textContent = order.length;
+  shell.songs.replaceChildren(...order.map(song => {
+    const button = element('button', 'song-item');
+    button.dataset.song = song.id;
+    button.setAttribute('aria-current', String(readingId === song.id));
+    const label = element('span');
+    const tone = toneLabel(song);
+    const position = positions.get(song.id);
+    const description = libraryScope === allLibraries ? libraryName(song.libraryId) + ' · ' + tone
+      : playlist ? tone : song.example ? 'Cifra de exemplo' : song.artist || tone;
+    label.append(element('strong', '', song.title), element('small', '', description));
+    if (playlist) {
+      button.classList.add('ordered-song');
+      button.append(element('span', 'track-number', position + 1));
+      button.setAttribute('aria-label', (position + 1) + '. ' + song.title + ', ' + description);
+    } else {
+      button.append(icon('music', 'song-thumb'));
+    }
+    button.append(label);
+    button.addEventListener('click', () => showSongFromMenu(song));
+    if (!playlist) return button;
+    const row = element('div', 'playlist-track');
+    row.append(button, trackOrderControls(playlist, song));
+    return row;
+  }));
+  if (!order.length) shell.songs.append(element('p', 'sidebar-empty', 'Nenhuma cifra nesta coleção.'));
+}
+
+const orderDirections = [[-1, 'chevron-up', 'Subir'], [1, 'chevron-down', 'Descer']];
+
+function trackOrderControls(playlist, song) {
+  const group = element('div', 'playlist-track-order');
+  const position = playlist.songIds.indexOf(song.id);
+  for (const [step, symbol, action] of orderDirections) {
+    const button = element('button', 'icon-button small');
+    const label = action + ' ' + song.title;
+    const next = position + step;
+    button.dataset.move = action;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.disabled = next < 0 || next >= playlist.songIds.length;
+    setIcon(button, symbol);
+    button.addEventListener('click', () => {
+      [playlist.songIds[position], playlist.songIds[next]] = [playlist.songIds[next], playlist.songIds[position]];
+      saveLibrary();
+      renderSongs();
+      updatePlaylistNav();
+      const updated = shell.songs.querySelector('[data-song="' + CSS.escape(song.id) + '"]').parentElement;
+      const controls = Array.from(updated.querySelectorAll('[data-move]:not(:disabled)'));
+      (controls.find(control => control.dataset.move === action) ?? controls[0])?.focus();
+    });
+    group.append(button);
+  }
+  return group;
+}
+
+function selectCollection(id, fromLibrary = false) {
+  const mobile = shell.library.classList.contains('is-open');
+  leaveSplit();
+  const focusWasOnNav = document.activeElement?.classList.contains('nav-item');
+  if (collection !== id || readingId) {
+    stopPractice();
+    collection = id;
+    setReadingSong(null);
+    renderPlayer();
+    window.scrollTo(0, 0);
+  }
+  renderLibrary();
+  if (fromLibrary && mobile) {
+    showLibrary(false);
+    find('toggle-library').focus();
+  } else if (focusWasOnNav) {
+    shell.library.querySelector('.nav-item[aria-current="true"]')?.focus();
+  }
+}
+
+function showLibrary(open) {
+  if (open) stopScroll();
+  shell.library.classList.toggle('is-open', open);
+  find('overlay').hidden = !open;
+  updateLibraryToggle();
+}
+
+function updateLibraryToggle() {
+  const mobile = mobileLayout.matches;
+  const visible = mobile
+    ? shell.library.classList.contains('is-open')
+    : !document.body.classList.contains('library-collapsed');
+  const button = find('toggle-library');
+  const label = visible ? 'Fechar biblioteca' : 'Abrir biblioteca';
+  button.setAttribute('aria-expanded', String(visible));
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  setIcon(button, mobile && visible ? 'close' : 'menu');
+}
+
+function renderOverview() {
+  const folder = libraryPlaylists().find(item => item.id === collection);
+  find('overview-title').textContent = folder?.name ?? (collection === 'favorites' ? 'Favoritas' : 'Cifras');
+  const songs = inCollection();
+  const list = find('overview-songs');
+  list.replaceChildren(...songs.map(song => {
+    const button = element('button', 'song-item overview-song');
+    const label = element('span');
+    const detail = libraryScope === allLibraries ? libraryName(song.libraryId) + ' · ' + toneLabel(song) : toneLabel(song);
+    label.append(element('strong', '', song.title), element('small', '', detail));
+    button.append(icon('music', 'song-thumb'), label, icon('chevron-right', 'overview-chevron'));
+    button.addEventListener('click', () => showSongFromMenu(song, true));
+    return button;
+  }));
+  if (!songs.length) list.append(element('p', 'sidebar-empty',
+    collection === 'favorites' ? 'Nenhuma cifra favorita neste acervo.' : 'Nenhuma cifra nesta lista.'));
+}
+
+function renderPlayer() {
+  const song = activeSong();
+  const overview = isLibraryHome();
+  const library = workingLibrary(song);
+  const hasPage = Boolean(song || overview);
+  if (!song && stage) setStage(false);
+  shell.player.hidden = !hasPage || splitIds.length > 0;
+  document.body.classList.toggle('is-library-home', overview);
+  find('empty-workspace').hidden = hasPage;
+  find('song-paper').hidden = !song;
+  find('library-overview').hidden = !overview;
+  find('favorite').hidden = !song;
+  find('edit-library-cover').hidden = !overview || !library;
+  find('hero-meta').hidden = !song;
+  find('back-library').hidden = !libraryScope;
+  const cover = Library.validCover(library?.cover);
+  const hero = document.querySelector('.hero');
+  if (cover) hero.style.setProperty('--library-cover', 'url("' + cover + '")');
+  else hero.style.removeProperty('--library-cover');
+  hero.classList.toggle('custom-cover', Boolean(cover));
+  updatePlaylistNav();
+  renderVideo();
+  positionTools();
+  if (!hasPage) {
+    find('empty-title').textContent = 'Escolha uma biblioteca';
+    find('empty-message').textContent = 'Você também pode buscar uma cifra em todo o acervo.';
+    find('empty-new').hidden = true;
+    return;
+  }
+
+  shell.meter.value = practice().meter;
+  refreshTempo();
+  showBeats();
+  const category = find('song-category');
+  category.hidden = !overview && !song?.example;
+  category.textContent = overview ? 'Biblioteca' : 'Cifra de exemplo';
+  const artist = find('song-artist');
+  artist.hidden = !song?.artist || (song.example && song.artist === 'Estúdio Pasta Musical');
+  artist.textContent = song?.artist ?? '';
+
+  if (overview) {
+    find('song-title').textContent = library?.name ?? 'Todas as bibliotecas';
+    renderOverview();
+    return;
+  }
+
+  find('song-title').textContent = song.title;
+  find('sheet-label').textContent = stage ? song.title : 'Cifra';
+  find('original-key').textContent = 'Tom original · ' + Music.label(Music.transposeKey(song.originalKey ?? song.key));
+  const source = find('song-source');
+  source.hidden = !song.source;
+  if (song.source) source.href = song.source;
+  fillKeys(find('key-value'), song);
+  find('open-split').disabled = availableSplitSongs().length < 2;
+  updateFavorite();
+  updateTypography();
+  renderChart();
+}
+
+function updateFavorite() {
+  const button = find('favorite');
+  const favorite = activeSong().favorite;
+  const action = favorite ? 'Remover dos favoritos' : 'Favoritar cifra';
+  button.setAttribute('aria-pressed', String(favorite));
+  button.setAttribute('aria-label', action);
+  button.title = action;
+}
+
+function fillKeys(picker, song) {
+  const minor = song.key.endsWith('m') ? 'm' : '';
+  const original = Music.transposeKey(song.key);
+  const originalGroup = element('optgroup');
+  originalGroup.label = 'Tom original';
+  originalGroup.append(new Option(Music.label(original), 0));
+  const group = element('optgroup');
+  group.label = 'Transpor para';
+  for (const note of Music.keyOptions) {
+    const key = note + minor;
+    if (key !== original) group.append(new Option(Music.label(key), Music.keyOffset(song.key, key)));
+  }
+  picker.replaceChildren(originalGroup, group);
+  updateKeyPicker(picker, song);
+}
+
+function updateKeyPicker(picker, song) {
+  const offset = songPractice(song).offset;
+  picker.value = (offset + 12) % 12;
+}
+
+function renderChart() {
+  const song = activeSong();
+  updateKeyPicker(find('key-value'), song);
+  find('toggle-degrees').setAttribute('aria-pressed', String(state.showDegrees));
+  find('split-degrees').setAttribute('aria-pressed', String(state.showDegrees));
+  find('degrees-note').hidden = !state.showDegrees;
+  renderSongChart(shell.chart, song);
+}
+
+function renderSongChart(target, song, settings = songPractice(song)) {
+  const fragment = document.createDocumentFragment();
+  target.classList.toggle('with-degrees', state.showDegrees);
+  const { offset } = settings;
+  for (const line of Music.parseChart(song.chart, song.key, offset, state.showDegrees)) {
+    const row = element('div', 'chart-line');
+    if (line.kind === 'section') {
+      row.classList.add('section');
+      row.textContent = line.text;
+    } else if (line.kind === 'chords') {
+      for (const token of line.chords) {
+        row.append(' '.repeat(token.padding));
+        if (state.showDegrees) {
+          const block = element('span', 'degree-piece');
+          block.style.minWidth = token.columns + 'ch';
+          block.append(element('span', 'degree', token.degree), element('span', token.chord ? 'chord' : '', token.text));
+          row.append(block);
+        } else {
+          row.append(token.chord ? element('span', 'chord', token.text) : token.text);
+        }
+      }
+    } else if (line.kind === 'inline') {
+      for (const piece of line.pieces) {
+        if (!piece.chord && !piece.text) continue;
+        const block = element('span', 'inline-piece');
+        if (state.showDegrees) block.append(element('span', 'degree', piece.degree));
+        block.append(element('span', 'chord', piece.chord), element('span', '', piece.text));
+        row.append(block);
+      }
+    } else {
+      row.textContent = line.text;
+    }
+    fragment.append(row);
+  }
+  target.replaceChildren(fragment);
+}
+
+function changeKey(delta) {
+  const settings = practice();
+  settings.offset = (settings.offset + delta) % 12;
+  saveLibrary();
+  renderChart();
+  renderSongs();
+  renderGlobalSearch();
+}
+
+function updatePlaylistNav() {
+  const nav = find('playlist-nav');
+  const inPlaylist = libraryPlaylists().some(folder => folder.id === collection);
+  const songs = inPlaylist ? inCollection() : [];
+  const index = songs.findIndex(song => song.id === readingId);
+  nav.hidden = index === -1;
+  if (index === -1) return;
+  find('playlist-position').textContent = (index + 1) + ' de ' + songs.length;
+  find('playlist-prev').disabled = index === 0;
+  find('playlist-next').disabled = index === songs.length - 1;
+}
+
+function navigatePlaylist(delta) {
+  const songs = inCollection();
+  const index = songs.findIndex(song => song.id === readingId);
+  const song = songs[index + delta];
+  if (!song || index === -1) return;
+  stopPractice();
+  setReadingSong(song.id);
+  saveLibrary();
+  renderSongs();
+  renderPlayer();
+  window.scrollTo(0, 0);
+}
+
+function leaveSplit() {
+  if (!splitIds.length) return;
+  splitIds = [];
+  document.body.classList.remove('is-split');
+  applyDisplay();
+  find('split-view').hidden = true;
+  find('split-panels').replaceChildren();
+  renderPlayer();
+}
+
+function renderSplitChoices() {
+  const query = searchable(find('split-search').value.trim());
+  const collectionSongs = inCollection();
+  const candidates = [...new Set([...collectionSongs, ...availableSplitSongs()])];
+  const visible = candidates.filter(song => searchable(song.title + ' ' + song.artist).includes(query));
+  fillChecks(find('split-choices'), visible.map(({ id, title, libraryId }) => ({ id, text: libraryName(libraryScope) === '' ? title + ' · ' + libraryName(libraryId) : title })), splitDraft, 'split');
+  if (!visible.length) find('split-choices').append(element('p', 'field-help', 'Nenhuma cifra encontrada.'));
+  updateSplitChoices();
+}
+
+function updateSplitChoices() {
+  const count = splitDraft.length;
+  find('split-count').textContent = count + '/3';
+  find('show-split').disabled = !count;
+  find('show-split').textContent = count === 1 ? 'Abrir cifra' : 'Abrir cifras';
+  for (const box of find('split-choices').querySelectorAll('input')) {
+    box.disabled = count >= 3 && !box.checked;
+  }
+}
+
+function openSplitPicker() {
+  stopScroll();
+  splitDraft = splitIds.length ? [...splitIds] : [readingId];
+  find('split-search').value = '';
+  renderSplitChoices();
+  find('split-dialog').showModal();
+}
+
+function openSingleSong(id) {
+  stopPractice();
+  if (!inCollection().some(song => song.id === id)) collection = 'all';
+  setReadingSong(id);
+  leaveSplit();
+  renderLibrary();
+  renderPlayer();
+  saveLibrary();
+  window.scrollTo(0, 0);
+}
+
+function splitFontControls(song, chart) {
+  const settings = songPractice(song);
+  const stepper = element('div', 'stepper split-font');
+  const smaller = element('button', '', 'A−');
+  const larger = element('button', '', 'A+');
+  const size = element('output');
+  smaller.setAttribute('aria-label', 'Diminuir letra de ' + song.title);
+  larger.setAttribute('aria-label', 'Aumentar letra de ' + song.title);
+  size.setAttribute('aria-label', 'Tamanho da letra de ' + song.title);
+  stepper.append(smaller, size, larger);
+
+  function update() {
+    const value = settings.splitFont ?? state.font;
+    size.value = value;
+    chart.style.setProperty('--chart-size', value + 'px');
+    smaller.disabled = value <= 12;
+    larger.disabled = value >= 36;
+  }
+
+  function change(delta) {
+    settings.splitFont = Music.clamp((settings.splitFont ?? state.font) + delta, 12, 36);
+    saveLibrary();
+    update();
+  }
+
+  smaller.addEventListener('click', () => change(-2));
+  larger.addEventListener('click', () => change(2));
+  update();
+  return stepper;
+}
+
+function splitPanel(song) {
+  const panel = element('section', 'split-panel');
+  panel.dataset.song = song.id;
+  panel.setAttribute('aria-label', song.title);
+  const header = element('div', 'split-panel-header');
+  const title = element('h2', '', song.title);
+  const controls = element('div', 'split-panel-controls');
+  const picker = element('select', 'split-key');
+  picker.setAttribute('aria-label', 'Tom de ' + song.title);
+  fillKeys(picker, song);
+  const close = element('button', 'icon-button small');
+  setIcon(close, 'close');
+  close.setAttribute('aria-label', 'Fechar ' + song.title);
+  controls.append(picker, close);
+  header.append(title, controls);
+  const chart = element('div', 'chart split-chart');
+  chart.tabIndex = 0;
+  chart.setAttribute('aria-label', 'Acordes e letra de ' + song.title);
+  controls.prepend(splitFontControls(song, chart));
+  panel.append(header, chart);
+  renderSongChart(chart, song);
+  picker.addEventListener('change', () => {
+    songPractice(song).offset = Number(picker.value);
+    saveLibrary();
+    renderSongChart(chart, song);
+  });
+  close.addEventListener('click', () => {
+    const remaining = splitIds.filter(id => id !== song.id);
+    if (remaining.length === 1) {
+      openSingleSong(remaining[0]);
+      find('open-split').focus();
+      return;
+    }
+    splitIds = remaining;
+    panel.remove();
+    find('split-panels').style.setProperty('--panels', splitIds.length);
+    find('change-split').focus();
+  });
+  return panel;
+}
+
+function openSplit(event) {
+  event.preventDefault();
+  if (!splitDraft.length) return;
+  const ids = [...splitDraft];
+  find('split-dialog').close();
+  if (ids.length === 1) {
+    openSingleSong(ids[0]);
+    return;
+  }
+  stopPractice();
+  stopVideo();
+  splitIds = ids;
+  document.body.classList.add('is-split');
+  applyDisplay();
+  const songsById = new Map(state.songs.map(song => [song.id, song]));
+  const panels = find('split-panels');
+  panels.replaceChildren(...ids.map(id => splitPanel(songsById.get(id))));
+  panels.style.setProperty('--panels', ids.length);
+  shell.player.hidden = true;
+  find('split-view').hidden = false;
+  find('change-split').focus();
+  window.scrollTo(0, 0);
+}
+
+function updateTypography() {
+  shell.chart.style.setProperty('--chart-size', state.font + 'px');
+  find('font-value').value = state.font;
+  find('smaller-text').disabled = state.font <= 12;
+  find('larger-text').disabled = state.font >= 36;
+}
+
+function changeFont(delta) {
+  state.font = Music.clamp(state.font + delta, 12, 36);
+  saveLibrary();
+  updateTypography();
+}
+
+function fillChecks(container, options, selected, field) {
+  container.replaceChildren(...options.map(({ id, text }) => {
+    const label = element('label');
+    const input = element('input');
+    Object.assign(input, { type: 'checkbox', name: field, value: id, checked: selected.includes(id) });
+    label.append(input, text);
+    return label;
+  }));
+}
+
+function prepareOwnerPicker(picker, owner) {
+  const activePlaylist = libraryPlaylists().find(folder => folder.id === collection);
+  const concrete = libraryName(libraryScope) ? libraryScope : state.activeLibraryId;
+  picker.replaceChildren(...state.libraries.map(library => new Option(library.name, library.id)));
+  picker.value = owner ?? activePlaylist?.libraryId ?? concrete;
+  picker.disabled = Boolean(owner);
+  picker.closest('label').hidden = Boolean(libraryName(libraryScope) && (!owner || owner === libraryScope));
+}
+
+function renderSongMembership(members = []) {
+  const folders = libraryPlaylists(find('song-library').value);
+  find('membership').hidden = !folders.length;
+  fillChecks(find('song-folders'), folders.map(({ id, name }) => ({ id, text: name })), members, 'folders');
+}
+
+function renderPlaylistMembers(members = []) {
+  const songs = librarySongs(find('playlist-library').value);
+  find('folder-membership').hidden = !songs.length;
+  const validIds = new Set(songs.map(song => song.id));
+  folderOrder = members.filter(id => validIds.has(id));
+  fillChecks(find('folder-songs'), songs.map(({ id, title }) => ({ id, text: title })), folderOrder, 'songs');
+  renderFolderOrder();
+}
+
+function openSong(song) {
+  stopScroll();
+  showLibrary(false);
+  editingSong = song?.id ?? null;
+  shell.songForm.reset();
+  find('song-form-title').textContent = song ? 'Editar cifra' : 'Nova cifra';
+  find('delete-song').hidden = !song;
+  const fields = shell.songForm.elements;
+  fields.title.value = song?.title ?? '';
+  fields.artist.value = song?.artist ?? '';
+  fields.key.value = song ? Music.transposeKey(song.key) : '';
+  fields.originalKey.value = song ? Music.transposeKey(song.originalKey ?? song.key) : '';
+  find('song-paste-step').hidden = Boolean(song);
+  find('song-edit-fields').hidden = !song;
+  find('song-paste-text').value = '';
+  find('song-paste-status').textContent = 'Ao colar, os campos serão preenchidos para você revisar.';
+  find('song-import-file').value = '';
+  find('song-import-status').textContent = 'Arquivos TXT e ChordPro. Revise título, artista e tonalidade após importar.';
+  find('editor-preview').open = false;
+  fields.source.value = song?.source ?? '';
+  fields.bpm.value = song?.bpm ?? 84;
+  fields.chart.value = song?.chart ?? '';
+  const picker = find('song-library');
+  prepareOwnerPicker(picker, song?.libraryId);
+  const members = song ? libraryPlaylists(song.libraryId).filter(folder => folder.songIds.includes(song.id)).map(folder => folder.id) : [collection];
+  renderSongMembership(members);
+  fillEditorTargets();
+  shell.songDialog.showModal();
+  (song ? fields.title : find('song-paste-text')).focus();
+}
+
+function openFolder(folder) {
+  stopScroll();
+  showLibrary(false);
+  editingFolder = folder?.id ?? null;
+  shell.folderForm.reset();
+  find('folder-form-title').textContent = folder ? 'Editar playlist' : 'Nova playlist';
+  find('delete-folder').hidden = !folder;
+  shell.folderForm.elements.name.value = folder?.name ?? '';
+  prepareOwnerPicker(find('playlist-library'), folder?.libraryId);
+  renderPlaylistMembers(folder?.songIds);
+  shell.folderDialog.showModal();
+  shell.folderForm.elements.name.focus();
+}
+
+function selectLibrary(id) {
+  if (id === libraryScope || (id && id !== allLibraries && !libraryName(id))) return;
+  stopPractice();
+  leaveSplit();
+  libraryScope = id;
+  if (libraryName(id)) state.activeLibraryId = id;
+  collection = 'all';
+  setReadingSong(null);
+  shell.search.value = '';
+  saveLibrary();
+  renderLibrary();
+  renderPlayer();
+  window.scrollTo(0, 0);
+}
+
+const coverInstructions = 'Use JPG, PNG ou WebP, até 12 MB. Imagens horizontais funcionam melhor.';
+
+function showCoverDraft() {
+  const preview = find('library-cover-preview');
+  preview.hidden = !coverDraft;
+  if (coverDraft) preview.src = coverDraft;
+  else preview.removeAttribute('src');
+  find('remove-library-cover').hidden = !coverDraft;
+}
+
+async function updateCoverDraft(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const revision = ++coverRevision;
+  const save = find('save-library');
+  const help = find('library-cover-help');
+  help.textContent = 'Preparando a imagem…';
+  save.disabled = true;
+  let bitmap;
+  try {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 12_000_000) {
+      throw new Error(coverInstructions);
+    }
+    bitmap = await createImageBitmap(file);
+    if (revision !== coverRevision || !find('library-dialog').open) return;
+    const canvas = element('canvas');
+    canvas.width = 1440;
+    canvas.height = 480;
+    const context = canvas.getContext('2d');
+    const scale = Math.max(canvas.width / bitmap.width, canvas.height / bitmap.height);
+    const width = bitmap.width * scale;
+    const height = bitmap.height * scale;
+    context.fillStyle = '#181818';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+    let image = '';
+    for (const quality of [0.84, 0.7, 0.56, 0.4]) {
+      image = Library.validCover(canvas.toDataURL('image/jpeg', quality));
+      if (image) break;
+    }
+    if (!image) throw new Error('Escolha uma imagem menor para a capa.');
+    coverDraft = image;
+    showCoverDraft();
+    help.textContent = 'Prévia pronta. Salve a biblioteca para usar esta capa.';
+  } catch (error) {
+    if (revision !== coverRevision) return;
+    event.target.value = '';
+    help.textContent = error instanceof DOMException ? 'Não foi possível abrir essa imagem.' : error.message;
+  } finally {
+    bitmap?.close();
+    if (revision === coverRevision) save.disabled = false;
+  }
+}
+
+function openLibraryEditor(library) {
+  stopScroll();
+  showLibrary(false);
+  editingLibrary = library?.id ?? null;
+  const form = find('library-form');
+  find('library-form-title').textContent = library ? 'Editar biblioteca' : 'Nova biblioteca';
+  form.elements.name.value = library?.name ?? '';
+  coverRevision++;
+  coverDraft = Library.validCover(library?.cover);
+  find('library-cover-file').value = '';
+  find('library-cover-help').textContent = coverInstructions;
+  find('save-library').disabled = false;
+  showCoverDraft();
+  find('library-dialog').showModal();
+  form.elements.name.focus();
+}
+
+function saveLibraryName(event) {
+  event.preventDefault();
+  if (find('save-library').disabled) return;
+  const input = event.currentTarget.elements.name;
+  if (!validateTrimmed([input])) return;
+  const name = input.value.trim();
+  const current = state.libraries.find(library => library.id === editingLibrary);
+  find('library-dialog').close();
+  if (current) {
+    current.name = name;
+    current.cover = coverDraft;
+    saveLibrary();
+    renderLibrary();
+    renderPlayer();
+  } else {
+    const id = newId();
+    state.libraries.push({ id, name, cover: coverDraft });
+    selectLibrary(id);
+  }
+  notify('Biblioteca salva.');
+}
+
+function videoOwner() {
+  const song = activeSong();
+  if (song) return { song: true, record: song };
+  const library = workingLibrary();
+  return library ? { song: false, record: library } : null;
+}
+
+function currentVideo() {
+  const owner = videoOwner();
+  const own = Library.youtube(owner?.record.youtube);
+  if (own) return { ...own, inherited: false };
+  if (!owner?.song) return null;
+  const inherited = Library.youtube(workingLibrary()?.youtube);
+  return inherited ? { ...inherited, inherited: true } : null;
+}
+
+function stopVideo() {
+  if (!mountedVideo) return;
+  mountedVideo = '';
+  const slot = find('video-slot');
+  slot.replaceChildren();
+  slot.hidden = true;
+  const button = find('toggle-video');
+  setIcon(button.firstElementChild, 'play');
+  find('toggle-video-label').textContent = 'Reproduzir';
+}
+
+function renderVideo() {
+  const reference = currentVideo();
+  const owner = videoOwner();
+  if (mountedVideo && mountedVideo !== reference?.url) stopVideo();
+  const details = find('video-description');
+  details.textContent = reference ? (reference.inherited ? 'Referência da biblioteca.' : reference.playlist ? 'Playlist de ensaio.' : 'Vídeo de ensaio.')
+    : 'Adicione um vídeo ou uma playlist para tocar junto.';
+  const link = find('open-video');
+  link.hidden = !reference;
+  if (reference) link.href = reference.url;
+  else link.removeAttribute('href');
+  find('toggle-video').hidden = !reference;
+  const edit = find('edit-video');
+  edit.hidden = !owner;
+  edit.textContent = owner?.record.youtube ? 'Editar link' : 'Adicionar link';
+}
+
+function toggleVideo() {
+  if (mountedVideo) {
+    stopVideo();
+    return;
+  }
+  const reference = currentVideo();
+  if (!reference) return;
+  const player = element('iframe');
+  player.title = 'Player de ensaio do YouTube';
+  player.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+  player.allowFullscreen = true;
+  player.referrerPolicy = 'strict-origin-when-cross-origin';
+  player.src = reference.embed;
+  const slot = find('video-slot');
+  slot.replaceChildren(player);
+  slot.hidden = false;
+  mountedVideo = reference.url;
+  const button = find('toggle-video');
+  setIcon(button.firstElementChild, 'close');
+  find('toggle-video-label').textContent = 'Fechar vídeo';
+}
+
+function editVideo() {
+  const owner = videoOwner();
+  if (!owner) return;
+  editingVideo = { song: owner.song, id: owner.record.id };
+  const input = find('video-form').elements.link;
+  input.value = owner.record.youtube ?? '';
+  find('video-owner').textContent = owner.song ? owner.record.title : owner.record.name;
+  find('video-form-help').textContent = owner.song
+    ? 'Deixe o campo vazio para usar a referência da biblioteca.'
+    : 'O link fica disponível nas cifras que usarem a referência da biblioteca.';
+  find('video-dialog').showModal();
+  input.focus();
+}
+
+function saveVideo(event) {
+  event.preventDefault();
+  if (!editingVideo) return;
+  const records = editingVideo.song ? state.songs : state.libraries;
+  const owner = records.find(item => item.id === editingVideo.id);
+  if (!owner) {
+    find('video-dialog').close();
+    notify('A biblioteca ou cifra não está mais disponível.');
+    return;
+  }
+  const value = event.currentTarget.elements.link.value.trim();
+  const reference = Library.youtube(value);
+  if (value && !reference) {
+    find('video-form-help').textContent = 'Cole o endereço de um vídeo ou playlist do YouTube.';
+    return;
+  }
+  owner.youtube = reference?.url ?? '';
+  find('video-dialog').close();
+  saveLibrary();
+  renderVideo();
+  notify('Referência do YouTube salva.');
+}
+
+function updateEditorPreview() {
+  if (!find('editor-preview').open) return;
+  if (!shell.songForm.elements.key.value) {
+    find('editor-preview-key').textContent = 'Selecione o tom dos acordes para ver a prévia.';
+    find('editor-chart').replaceChildren();
+    return;
+  }
+  const fields = shell.songForm.elements;
+  find('editor-preview-key').textContent = 'Tom original · ' + Music.label(fields.originalKey.value)
+    + ' · Texto em ' + Music.label(fields.key.value);
+  renderSongChart(find('editor-chart'), { key: fields.key.value, chart: fields.chart.value }, { offset: 0 });
+}
+
+function preparePastedSong() {
+  try {
+    applyImportedChart(find('song-paste-text').value);
+    find('song-paste-step').hidden = true;
+    find('song-edit-fields').hidden = false;
+    shell.songForm.elements.title.focus();
+  } catch (error) {
+    find('song-paste-status').textContent = error.message;
+  }
+}
+
+function applyImportedChart(text) {
+  const imported = Music.importChartText(text);
+  const fields = shell.songForm.elements;
+  fields.chart.value = imported.chart;
+  if (imported.title) fields.title.value = imported.title.slice(0, 120);
+  if (imported.artist) fields.artist.value = imported.artist.slice(0, 120);
+  if (imported.key) {
+    fields.key.value = imported.key;
+    fields.originalKey.value = imported.key;
+  }
+  if (imported.bpm) fields.bpm.value = imported.bpm;
+  fillEditorTargets();
+  updateEditorPreview();
+  find('song-import-status').textContent = 'Texto importado para edição. '
+    + (imported.key ? 'Tom identificado · ' + Music.label(imported.key) + '. ' : 'Confirme o tom dos acordes e o tom original. ')
+    + 'Revise os campos e clique em Salvar cifra para enviar ao Drive.';
+}
+
+async function importSongFile(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  const status = find('song-import-status');
+  if (file.size > 500_000 || !/\.(?:txt|cho|chordpro|pro)$/i.test(file.name)) {
+    status.textContent = 'Escolha um arquivo TXT ou ChordPro de até 500 KB.';
+    return;
+  }
+  if (shell.songForm.elements.chart.value.trim()
+    && !window.confirm('Substituir o texto atual do editor pelo arquivo?')) return;
+  const editorId = editingSong;
+  const previousText = shell.songForm.elements.chart.value;
+  try {
+    const text = await file.text();
+    if (!shell.songDialog.open || editorId !== editingSong || previousText !== shell.songForm.elements.chart.value) {
+      status.textContent = 'O editor mudou durante a leitura. Selecione o arquivo novamente.';
+      return;
+    }
+    applyImportedChart(text);
+  } catch (error) {
+    status.textContent = error.message || 'Não foi possível ler a cifra.';
+  }
+}
+
+function fillEditorTargets() {
+  const { key } = shell.songForm.elements;
+  const picker = find('edit-target-key');
+  const original = key.value;
+  if (!original) {
+    picker.replaceChildren(new Option('Selecione o tom do texto primeiro', ''));
+    find('apply-song-transpose').disabled = true;
+    return;
+  }
+  const suffix = original.endsWith('m') ? 'm' : '';
+  const options = Music.keyOptions.map(note => note + suffix).filter(note => note !== original);
+  picker.replaceChildren(new Option('Escolher tonalidade', ''), ...options.map(note => new Option(Music.label(note), note)));
+  find('apply-song-transpose').disabled = true;
+  find('edit-transpose-status').textContent = 'O tom dos acordes informa a tonalidade atual do texto. Aplicar transpõe os acordes para o destino escolhido.';
+}
+
+function applyEditorTransposition() {
+  const { key, chart } = shell.songForm.elements;
+  const target = find('edit-target-key').value;
+  if (!target || !validateTrimmed([chart])) return;
+  const text = Music.transposeChartText(chart.value, key.value, Music.keyOffset(key.value, target));
+  if (text === chart.value) {
+    find('edit-transpose-status').textContent = 'Use linhas de acordes ou acordes entre colchetes para aplicar a transposição.';
+    return;
+  }
+  chart.value = text;
+  key.value = target;
+  updateEditorPreview();
+  fillEditorTargets();
+  find('edit-transpose-status').textContent = 'Acordes transpostos para ' + Music.label(target) + '. Salve a cifra para guardar a mudança.';
+}
+
+function renderFolderOrder() {
+  const list = find('folder-order');
+  find('folder-order-block').hidden = !folderOrder.length;
+  const songsById = new Map(state.songs.map(song => [song.id, song]));
+  list.replaceChildren(...folderOrder.map((id, index) => {
+    const label = songsById.get(id).title;
+    const item = element('li');
+    const row = element('div', 'order-row');
+    row.append(element('span', '', label));
+    for (const [step, symbol, action] of orderDirections) {
+      const button = element('button', 'icon-button small');
+      const next = index + step;
+      button.setAttribute('aria-label', action + ' ' + label);
+      button.disabled = next < 0 || next >= folderOrder.length;
+      setIcon(button, symbol);
+      button.addEventListener('click', () => {
+        [folderOrder[index], folderOrder[next]] = [folderOrder[next], folderOrder[index]];
+        renderFolderOrder();
+        const controls = list.children[next].querySelectorAll('button');
+        const preferred = controls[step < 0 ? 0 : 1];
+        (preferred.disabled ? controls[step < 0 ? 1 : 0] : preferred).focus();
+      });
+      row.append(button);
+    }
+    item.append(row);
+    return item;
+  }));
+}
+
+function validateTrimmed(fields) {
+  const invalid = fields.find(field => !field.value.trim());
+  if (!invalid) return true;
+  invalid.setCustomValidity('Preencha este campo.');
+  invalid.reportValidity();
+  invalid.addEventListener('input', () => invalid.setCustomValidity(''), { once: true });
+  return false;
+}
+
+function saveSong(event) {
+  event.preventDefault();
+  const fields = shell.songForm.elements;
+  if (!validateTrimmed([fields.title, fields.chart])) return;
+  const data = new FormData(shell.songForm);
+  const sourceInput = data.get('source').trim();
+  const source = Library.validSource(sourceInput);
+  if (sourceInput && !source) {
+    fields.source.setCustomValidity('Use um link que comece com https:// ou http://.');
+    fields.source.reportValidity();
+    fields.source.addEventListener('input', () => fields.source.setCustomValidity(''), { once: true });
+    return;
+  }
+  const current = state.songs.find(song => song.id === editingSong);
+  const id = current?.id ?? newId();
+  const song = {
+    id,
+    libraryId: current?.libraryId ?? find('song-library').value,
+    title: data.get('title').trim(),
+    artist: data.get('artist').trim(),
+    key: data.get('key'),
+    originalKey: data.get('originalKey'),
+    source,
+    youtube: current?.youtube ?? '',
+    bpm: Number(data.get('bpm')),
+    chart: data.get('chart').replace(/\s+$/, ''),
+    favorite: current?.favorite ?? false,
+    example: Boolean(current?.example && current.title === data.get('title').trim() && current.chart === data.get('chart').replace(/\s+$/, ''))
+  };
+
+  leaveSplit();
+  stopPractice();
+  if (state.practice[id]) {
+    if (Music.transposeKey(current.key) !== song.key) state.practice[id].offset = 0;
+    if (current.bpm !== song.bpm) state.practice[id].bpm = song.bpm;
+  }
+  state.songs = current ? state.songs.map(item => item.id === id ? song : item) : [song, ...state.songs];
+  const members = data.getAll('folders');
+  for (const folder of libraryPlaylists(song.libraryId)) {
+    if (members.includes(folder.id) && !folder.songIds.includes(id)) folder.songIds.push(id);
+    if (!members.includes(folder.id)) folder.songIds = folder.songIds.filter(songId => songId !== id);
+  }
+  setReadingSong(id);
+  if (librarySongs().some(item => item.id === id) && !inCollection().some(item => item.id === id)) collection = 'all';
+  shell.search.value = '';
+  shell.songDialog.close();
+  saveLibrary();
+  renderLibrary();
+  renderPlayer();
+  window.scrollTo(0, 0);
+  notify('Cifra salva.');
+}
+
+function saveFolder(event) {
+  event.preventDefault();
+  if (!validateTrimmed([shell.folderForm.elements.name])) return;
+  const data = new FormData(shell.folderForm);
+  const libraryId = find('playlist-library').value;
+  const allowed = new Set(librarySongs(libraryId).map(song => song.id));
+  const folder = { id: editingFolder ?? newId(), libraryId, name: data.get('name').trim(), songIds: folderOrder.filter(id => allowed.has(id)) };
+  state.folders = editingFolder ? state.folders.map(item => item.id === folder.id ? folder : item) : [...state.folders, folder];
+  shell.folderDialog.close();
+  shell.search.value = '';
+  selectCollection(folder.id);
+  saveLibrary();
+  notify('Playlist salva.');
+}
+
+function askDeletion(type, id) {
+  if (!id) return;
+  deletion = { type, id };
+  const isSong = type === 'song';
+  const record = isSong ? state.songs.find(item => item.id === id) : state.folders.find(item => item.id === id);
+  find('confirm-title').textContent = isSong ? 'Excluir cifra?' : 'Excluir playlist?';
+  find('confirm-message').textContent = isSong
+    ? '“' + record.title + '” será removida da biblioteca e das playlists.'
+    : '“' + record.name + '” será removida. Suas cifras continuam na biblioteca.';
+  shell.confirmDialog.returnValue = '';
+  shell.confirmDialog.showModal();
+}
+
+function finishDeletion() {
+  if (shell.confirmDialog.returnValue !== 'delete' || !deletion) return;
+  const { type, id } = deletion;
+  deletion = null;
+  stopPractice();
+  if (type === 'song') {
+    shell.songDialog.close();
+    state.songs = state.songs.filter(song => song.id !== id);
+    for (const folder of state.folders) folder.songIds = folder.songIds.filter(songId => songId !== id);
+    delete state.practice[id];
+    selectCollection(collection);
+    notify('Cifra excluída.');
+  } else {
+    shell.folderDialog.close();
+    state.folders = state.folders.filter(folder => folder.id !== id);
+    selectCollection('all');
+    notify('Playlist excluída.');
+  }
+  saveLibrary();
+}
+
+let scrollRunning = false;
+let scrollFrame = 0;
+let scrollTime = 0;
+let scrollTarget = 0;
+let lastScrollY = 0;
+
+function setRunning(button, label, running, offText, onText) {
+  button.setAttribute('aria-pressed', String(running));
+  setIcon(button.firstElementChild, running ? 'pause' : 'play');
+  label.textContent = running ? onText : offText;
+}
+
+function updateScrollButtons() {
+  setRunning(find('reader-scroll'), find('reader-scroll-label'), scrollRunning, 'Rolar', 'Pausar');
+  setRunning(find('toggle-scroll'), find('scroll-label'), scrollRunning, 'Iniciar rolagem', 'Pausar rolagem');
+}
+
+function updateSpeed() {
+  shell.speed.value = state.speed;
+  find('speed-value').value = state.speed + ' / 8';
+  shell.speed.setAttribute('aria-valuetext', state.speed + ' de 8');
+}
+
+function chartEnd() {
+  const page = document.scrollingElement;
+  const end = window.scrollY + shell.chart.getBoundingClientRect().bottom + 12 - window.innerHeight;
+  return Math.min(page.scrollHeight - page.clientHeight, end);
+}
+
+function stepScroll(time) {
+  if (!scrollRunning) return;
+  const elapsed = scrollTime ? Math.min(time - scrollTime, 80) : 0;
+  scrollTime = time;
+  if (Math.abs(window.scrollY - lastScrollY) >= 2) scrollTarget = window.scrollY;
+  const end = chartEnd();
+  if (window.scrollY >= end - 1) {
+    stopScroll();
+    return;
+  }
+  scrollTarget = Math.min(end, scrollTarget + elapsed * (4 + state.speed * 6) / 1000);
+  window.scrollTo(window.scrollX, scrollTarget);
+  lastScrollY = window.scrollY;
+  scrollFrame = requestAnimationFrame(stepScroll);
+}
+
+function stopScroll() {
+  if (!scrollRunning) return;
+  scrollRunning = false;
+  document.body.classList.remove('is-scrolling');
+  cancelAnimationFrame(scrollFrame);
+  updateScrollButtons();
+}
+
+function toggleScroll(fromTools) {
+  if (!activeSong()) return;
+  if (scrollRunning) {
+    stopScroll();
+    return;
+  }
+  if (fromTools && shell.chart.getBoundingClientRect().bottom <= window.innerHeight) {
+    const paperTop = window.scrollY + document.querySelector('.paper').getBoundingClientRect().top;
+    const barHeight = document.querySelector('.topbar').offsetHeight;
+    const start = Math.max(0, Math.min(paperTop - barHeight - 8, chartEnd() - 24));
+    window.scrollTo(0, start);
+  }
+  if (window.scrollY >= chartEnd() - 1) {
+    notify('Você chegou ao fim da cifra.');
+    return;
+  }
+  lastScrollY = scrollTarget = window.scrollY;
+  scrollTime = 0;
+  scrollRunning = true;
+  document.body.classList.add('is-scrolling');
+  updateScrollButtons();
+  scrollFrame = requestAnimationFrame(stepScroll);
+}
+
+let audio;
+let audioOutput;
+let metroRunning = false;
+let metroStarting = false;
+let metroRevision = 0;
+let metroTimer = 0;
+let nextTick = 0;
+let nextBeat = 0;
+let visualTimers = new Set();
+let tapTimes = [];
+
+function refreshTempo() {
+  const bpm = practice().bpm;
+  shell.tempo.value = bpm;
+  find('song-tempo').textContent = bpm + ' BPM';
+  find('slower-tempo').disabled = bpm <= 30;
+  find('faster-tempo').disabled = bpm >= 300;
+}
+
+function changeTempo(value, fromTap = false) {
+  const settings = practice();
+  const number = Number(value);
+  settings.bpm = Number.isFinite(number) && number > 0 ? Music.clamp(Math.round(number), 30, 300) : settings.bpm;
+  if (!fromTap) tapTimes = [];
+  refreshTempo();
+  saveLibrary();
+}
+
+function showBeats() {
+  const count = Number(shell.meter.value);
+  shell.beats.replaceChildren(...Array.from({ length: count }, (_, index) => element('span', index === 0 ? 'beat first' : 'beat')));
+}
+
+function playTick(time, beat) {
+  const oscillator = audio.createOscillator();
+  const volume = audio.createGain();
+  const downbeat = beat === 0;
+  oscillator.frequency.value = downbeat ? 1450 : 980;
+  volume.gain.setValueAtTime(downbeat ? .24 : .15, time);
+  volume.gain.exponentialRampToValueAtTime(.001, time + .05);
+  oscillator.connect(volume).connect(audioOutput);
+  oscillator.start(time);
+  oscillator.stop(time + .052);
+  const timer = setTimeout(() => {
+    visualTimers.delete(timer);
+    for (const [index, dot] of Array.from(shell.beats.children).entries()) {
+      dot.classList.toggle('active', index === beat);
+    }
+  }, Math.max(0, (time - audio.currentTime) * 1000));
+  visualTimers.add(timer);
+}
+
+function scheduleTicks() {
+  const { bpm, meter } = practice();
+  if (nextTick < audio.currentTime - .15) nextTick = audio.currentTime + .02;
+  while (nextTick < audio.currentTime + .095) {
+    playTick(Math.max(audio.currentTime, nextTick), nextBeat);
+    nextTick += 60 / bpm;
+    nextBeat = (nextBeat + 1) % meter;
+  }
+}
+
+async function toggleMetronome() {
+  if (metroRunning || metroStarting) {
+    stopMetronome();
+    return;
+  }
+  const revision = ++metroRevision;
+  metroStarting = true;
+  try {
+    if (!audio) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) throw new Error('AudioContext indisponível.');
+      audio = new AudioContext();
+    }
+    await audio.resume();
+    if (revision !== metroRevision) return;
+    audioOutput = audio.createGain();
+    audioOutput.connect(audio.destination);
+    nextTick = audio.currentTime + .02;
+    nextBeat = 0;
+    metroRunning = true;
+    scheduleTicks();
+    metroTimer = setInterval(scheduleTicks, 25);
+    setRunning(find('toggle-metro'), find('metro-label'), true, 'Iniciar', 'Pausar');
+  } catch {
+    if (revision !== metroRevision) return;
+    stopMetronome();
+    notify('O navegador não conseguiu iniciar o áudio.');
+  } finally {
+    if (revision === metroRevision) metroStarting = false;
+  }
+}
+
+function stopMetronome() {
+  metroRevision++;
+  metroStarting = metroRunning = false;
+  clearInterval(metroTimer);
+  if (audioOutput) {
+    audioOutput.disconnect();
+    audioOutput = null;
+  }
+  for (const timer of visualTimers) clearTimeout(timer);
+  visualTimers.clear();
+  for (const dot of shell.beats.children) dot.classList.remove('active');
+  setRunning(find('toggle-metro'), find('metro-label'), false, 'Iniciar', 'Pausar');
+}
+
+function tapTempo() {
+  const now = performance.now();
+  if (now - (tapTimes.at(-1) ?? 0) > 2300) tapTimes = [];
+  tapTimes.push(now);
+  if (tapTimes.length > 6) tapTimes.shift();
+  if (tapTimes.length < 2) return;
+  const interval = (now - tapTimes[0]) / (tapTimes.length - 1);
+  if (interval > 0) changeTempo(60000 / interval, true);
+}
+
+function stopPractice() {
+  stopScroll();
+  stopMetronome();
+  tapTimes = [];
+}
+
+function applyDisplay() {
+  const { metronome, scroll, video } = state.display;
+  const overview = isLibraryHome();
+  const hasSong = Boolean(activeSong());
+  const showScrollPanel = scroll && !splitIds.length;
+  const showVideo = video && !splitIds.length && Boolean(videoOwner());
+  find('display-metro').checked = metronome;
+  find('display-scroll').checked = scroll;
+  find('display-video').checked = video;
+  document.querySelector('.metronome').hidden = !metronome;
+  document.querySelector('.scroll-card').hidden = !showScrollPanel;
+  find('scroll-overview-tip').hidden = !overview;
+  find('toggle-scroll').disabled = !hasSong;
+  find('reader-scroll').hidden = !scroll;
+  find('practice-tools').hidden = !metronome && !showScrollPanel;
+  find('mobile-tools').hidden = overview || (!metronome && !showScrollPanel);
+  find('video-card').hidden = !showVideo;
+  if (!video) stopVideo();
+  if (!scroll) stopScroll();
+  const inlineTools = overview || !mobileLayout.matches;
+  find('practice-side').hidden = !showVideo && (!inlineTools || (!metronome && !showScrollPanel));
+  document.body.classList.toggle('without-tools', !metronome && !scroll && !showVideo);
+}
+
+function setStage(enabled) {
+  stage = enabled;
+  showLibrary(false);
+  document.body.classList.toggle('is-stage', stage);
+  const button = find('toggle-stage');
+  const focused = document.activeElement === button;
+  if (stage) document.querySelector('.header-actions').append(button);
+  else find('sheet-actions').prepend(button);
+  if (focused) button.focus({ preventScroll: true });
+  button.setAttribute('aria-pressed', String(stage));
+  setIcon(button.firstElementChild, stage ? 'collapse' : 'expand');
+  find('stage-label').textContent = stage ? 'Sair do palco' : 'Modo palco';
+  find('sheet-label').textContent = stage ? activeSong().title : 'Cifra';
+  window.scrollTo(0, 0);
+}
+
+function exportLibrary() {
+  const contents = new Blob([Library.copy(state)], { type: 'application/json' });
+  const url = URL.createObjectURL(contents);
+  const link = element('a');
+  link.href = url;
+  link.download = 'pasta-musical-' + new Date().toLocaleDateString('sv-SE') + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function importLibrary(event) {
+  const input = event.target;
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 24_000_000) throw new Error('A cópia é grande demais para importar.');
+    const imported = Library.inspectBackup(await file.text());
+    state = Library.merge(state, imported);
+      saveLibrary();
+    leaveSplit();
+    renderLibrary();
+    renderPlayer();
+    find('data-dialog').close();
+    notify('Cópia importada.');
+  } catch (error) {
+    notify(error instanceof SyntaxError ? 'O arquivo não é uma cópia válida.' : error.message);
+  }
+}
+
+for (const node of document.querySelectorAll('[data-icon]')) setIcon(node, node.dataset.icon);
+for (const [label, suffix] of [['Maior', ''], ['Menor', 'm']]) {
+  const group = element('optgroup');
+  group.label = label;
+  group.append(...Music.keyOptions.map(key => new Option(Music.label(key + suffix), key + suffix)));
+  find('song-key').append(group);
+  find('song-original-key').append(group.cloneNode(true));
+}
+for (const button of document.querySelectorAll('[data-close]')) {
+  button.addEventListener('click', () => find(button.dataset.close).close());
+}
+
+find('home').addEventListener('click', () => {
+  shell.search.value = '';
+  showLibrary(false);
+  selectCollection('all');
+  window.scrollTo(0, 0);
+});
+find('toggle-library').addEventListener('click', () => {
+  if (mobileLayout.matches) {
+    showLibrary(!shell.library.classList.contains('is-open'));
+  } else {
+    document.body.classList.toggle('library-collapsed');
+    updateLibraryToggle();
+  }
+});
+find('overlay').addEventListener('click', () => {
+  showLibrary(false);
+  find('toggle-library').focus();
+});
+function positionTools() {
+  const tools = find('practice-tools');
+  const destination = mobileLayout.matches && !isLibraryHome() ? find('mobile-tool-slot') : find('practice-side');
+  if (tools.parentElement !== destination) {
+    const dialog = find('tools-dialog');
+    if (dialog.open) dialog.close();
+    destination.prepend(tools);
+  }
+  applyDisplay();
+}
+
+mobileLayout.addEventListener('change', () => {
+  showLibrary(false);
+  positionTools();
+});
+find('mobile-tools').addEventListener('click', () => {
+  if (!activeSong()) {
+    notify('Abra uma cifra para usar as ferramentas.');
+    return;
+  }
+  showLibrary(false);
+  applyDisplay();
+  find('tools-dialog').showModal();
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+  if (shell.library.classList.contains('is-open')) {
+    showLibrary(false);
+    find('toggle-library').focus();
+  } else {
+    stopScroll();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopScroll();
+});
+shell.search.addEventListener('input', renderGlobalSearch);
+find('library-choice').addEventListener('change', event => selectLibrary(event.target.value));
+find('new-library').addEventListener('click', () => openLibraryEditor());
+find('edit-library').addEventListener('click', () => openLibraryEditor(state.libraries.find(library => library.id === libraryScope)));
+find('library-form').addEventListener('submit', saveLibraryName);
+find('library-cover-file').addEventListener('change', updateCoverDraft);
+find('remove-library-cover').addEventListener('click', () => {
+  coverRevision++;
+  coverDraft = '';
+  find('library-cover-file').value = '';
+  find('library-cover-help').textContent = coverInstructions;
+  find('save-library').disabled = false;
+  showCoverDraft();
+});
+find('edit-library-cover').addEventListener('click', () => openLibraryEditor(workingLibrary()));
+find('edit-video').addEventListener('click', editVideo);
+find('toggle-video').addEventListener('click', toggleVideo);
+find('video-form').addEventListener('submit', saveVideo);
+find('back-library').addEventListener('click', () => selectCollection(collection));
+find('song-key').addEventListener('change', () => {
+  fillEditorTargets();
+  updateEditorPreview();
+});
+find('song-original-key').addEventListener('change', updateEditorPreview);
+find('prepare-pasted-song').addEventListener('click', preparePastedSong);
+find('song-paste-text').addEventListener('paste', event => {
+  const text = event.clipboardData?.getData('text/plain');
+  if (!text) return;
+  event.preventDefault();
+  find('song-paste-text').value = text;
+  preparePastedSong();
+});
+find('manual-song').addEventListener('click', () => {
+  find('song-paste-step').hidden = true;
+  find('song-edit-fields').hidden = false;
+  shell.songForm.elements.title.focus();
+});
+shell.songForm.elements.chart.addEventListener('input', updateEditorPreview);
+find('editor-preview').addEventListener('toggle', updateEditorPreview);
+find('import-song-file').addEventListener('click', () => find('song-import-file').click());
+find('song-import-file').addEventListener('change', importSongFile);
+find('organize-song-text').addEventListener('click', () => {
+  try {
+    applyImportedChart(shell.songForm.elements.chart.value);
+  } catch (error) {
+    find('song-import-status').textContent = error.message;
+  }
+});
+find('song-library').addEventListener('change', () => renderSongMembership());
+find('playlist-library').addEventListener('change', () => renderPlaylistMembers());
+find('edit-target-key').addEventListener('change', event => {
+  find('apply-song-transpose').disabled = !event.target.value;
+});
+find('apply-song-transpose').addEventListener('click', applyEditorTransposition);
+find('new-song').addEventListener('click', () => openSong());
+find('empty-new').addEventListener('click', () => openSong());
+find('edit-song').addEventListener('click', () => openSong(activeSong()));
+find('new-folder').addEventListener('click', () => openFolder());
+find('edit-folder').addEventListener('click', () => openFolder(libraryPlaylists().find(item => item.id === collection)));
+find('delete-song').addEventListener('click', () => askDeletion('song', editingSong));
+find('delete-folder').addEventListener('click', () => askDeletion('folder', editingFolder));
+shell.confirmDialog.addEventListener('close', finishDeletion);
+shell.songForm.addEventListener('submit', saveSong);
+shell.folderForm.addEventListener('submit', saveFolder);
+find('favorite').addEventListener('click', () => {
+  const song = activeSong();
+  song.favorite = !song.favorite;
+  if (collection === 'favorites' && !song.favorite && librarySongs().includes(song)) {
+    selectCollection('favorites');
+  } else {
+    saveLibrary();
+    updateFavorite();
+    renderLibrary();
+  }
+});
+find('lower-key').addEventListener('click', () => changeKey(-1));
+find('raise-key').addEventListener('click', () => changeKey(1));
+find('key-value').addEventListener('change', event => {
+  practice().offset = Number(event.target.value);
+  saveLibrary();
+  renderChart();
+  renderSongs();
+  renderGlobalSearch();
+});
+function toggleDegrees() {
+  state.showDegrees = !state.showDegrees;
+  saveLibrary();
+  renderChart();
+  const songsById = new Map(state.songs.map(song => [song.id, song]));
+  for (const panel of find('split-panels').children) {
+    renderSongChart(panel.querySelector('.split-chart'), songsById.get(panel.dataset.song));
+  }
+}
+find('toggle-degrees').addEventListener('click', toggleDegrees);
+find('split-degrees').addEventListener('click', toggleDegrees);
+find('open-split').addEventListener('click', openSplitPicker);
+find('change-split').addEventListener('click', openSplitPicker);
+find('exit-split').addEventListener('click', () => {
+  openSingleSong(splitIds.includes(readingId) ? readingId : splitIds[0]);
+  find('open-split').focus();
+});
+find('split-form').addEventListener('submit', openSplit);
+find('split-search').addEventListener('input', renderSplitChoices);
+find('split-choices').addEventListener('change', event => {
+  const input = event.target;
+  if (input.checked && splitDraft.length < 3) splitDraft.push(input.value);
+  if (!input.checked) splitDraft = splitDraft.filter(id => id !== input.value);
+  updateSplitChoices();
+});
+find('playlist-prev').addEventListener('click', () => navigatePlaylist(-1));
+find('playlist-next').addEventListener('click', () => navigatePlaylist(1));
+find('folder-songs').addEventListener('change', event => {
+  const input = event.target;
+  if (input.checked) folderOrder.push(input.value);
+  else folderOrder = folderOrder.filter(id => id !== input.value);
+  renderFolderOrder();
+});
+find('smaller-text').addEventListener('click', () => changeFont(-2));
+find('larger-text').addEventListener('click', () => changeFont(2));
+find('reader-scroll').addEventListener('click', () => toggleScroll(false));
+find('toggle-scroll').addEventListener('click', () => {
+  if (find('tools-dialog').open) find('tools-dialog').close();
+  toggleScroll(true);
+});
+shell.speed.addEventListener('input', () => {
+  state.speed = Number(shell.speed.value);
+  updateSpeed();
+  saveLibrary();
+});
+find('slower-tempo').addEventListener('click', () => changeTempo(practice().bpm - 1));
+find('faster-tempo').addEventListener('click', () => changeTempo(practice().bpm + 1));
+shell.tempo.addEventListener('change', () => changeTempo(shell.tempo.value));
+shell.tempo.addEventListener('keydown', event => {
+  if (event.key === 'Enter') shell.tempo.blur();
+});
+shell.meter.addEventListener('change', () => {
+  practice().meter = Number(shell.meter.value);
+  nextBeat = 0;
+  showBeats();
+  saveLibrary();
+});
+find('tap').addEventListener('click', tapTempo);
+find('toggle-metro').addEventListener('click', toggleMetronome);
+
+find('open-display').addEventListener('click', () => find('display-dialog').showModal());
+find('toggle-stage').addEventListener('click', () => setStage(!stage));
+for (const [id, name] of [['display-metro', 'metronome'], ['display-scroll', 'scroll'], ['display-video', 'video']]) {
+  find(id).addEventListener('change', event => {
+    state.display[name] = event.target.checked;
+    if (name === 'metronome' && !state.display.metronome) stopMetronome();
+    if (name === 'video') renderVideo();
+    applyDisplay();
+    saveLibrary();
+  });
+}
+find('open-data').addEventListener('click', () => find('data-dialog').showModal());
+find('google-menu').addEventListener('click', () => {
+  if (!find('data-dialog').open) find('data-dialog').showModal();
+});
+function authorizeDrive() {
+  if (GoogleDrive.connect()) {
+    if (!driveOpen) {
+      find('google-connect').disabled = true;
+      find('google-login-status').textContent = 'Conclua a autorização na janela do Google.';
+    }
+  } else if (driveOpen) notify('Tente reconectar o Google Drive de novo.');
+}
+find('google-connect').addEventListener('click', authorizeDrive);
+find('google-reconnect').addEventListener('click', authorizeDrive);
+find('google-disconnect').addEventListener('click', () => {
+  if (sync.hasUnsaved() && !window.confirm('Há alterações ainda fora do Drive. Quer sair mesmo assim?')) return;
+  leaving = true;
+  GoogleDrive.disconnect();
+  window.location.reload();
+});
+find('retry-sync').addEventListener('click', () => sync.check());
+find('use-account').addEventListener('click', sync.useAccount);
+find('export-library').addEventListener('click', exportLibrary);
+find('import-library').addEventListener('click', () => find('import-file').click());
+find('import-file').addEventListener('change', importLibrary);
+window.addEventListener('beforeunload', event => {
+  if (leaving || !sync.hasUnsaved()) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted && driveOpen) sync.check();
+});
+window.addEventListener('online', () => {
+  if (driveOpen) sync.check();
+});
+document.addEventListener('visibilitychange', () => {
+  if (driveOpen && !document.hidden) sync.check();
+});
+
+positionTools();
+updateSpeed();
+renderLibrary();
+renderPlayer();
+GoogleDrive.start({
+  ready() {
+    find('google-login-status').textContent = 'Conecte a conta Google que vai guardar seu acervo.';
+    find('google-connect').disabled = false;
+  },
+  notice(message, canRetry = true) {
+    if (driveOpen) notify(message);
+    else {
+      find('google-login-status').textContent = message;
+      find('google-connect').disabled = !canRetry;
+    }
+  },
+  async connected(user) {
+    const connected = await sync.check();
+    find('google-connect').disabled = false;
+    if (!connected) return;
+    const firstConnection = !driveOpen;
+    driveOpen = true;
+    document.body.classList.remove('google-locked');
+    find('google-login').hidden = true;
+    const name = find('google-account-name');
+    name.textContent = user.emailAddress || '';
+    name.hidden = !name.textContent;
+    positionTools();
+    if (firstConnection) find('home').focus();
+  },
+  expired: sync.expire
+});
