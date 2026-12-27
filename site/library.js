@@ -99,7 +99,7 @@ const Library = (() => {
       }
       ids.add(song.id);
       return {
-        id: song.id, libraryId: libraries.has(song.libraryId) ? song.libraryId : defaultLibrary,
+        id: song.id, libraryId: song.libraryId === null ? null : (libraries.has(song.libraryId) ? song.libraryId : defaultLibrary),
         title: song.title.slice(0, 120), chart: song.chart,
         artist: typeof song.artist === 'string' ? song.artist.slice(0, 120) : '',
         key: song.key,
@@ -116,8 +116,8 @@ const Library = (() => {
         throw new Error('A cópia contém uma playlist inválida.');
       }
       folderIds.add(folder.id);
-      const libraryId = libraries.has(folder.libraryId) ? folder.libraryId : defaultLibrary;
-      const songIds = [...new Set(folder.songIds.filter(id => songLibraries.get(id) === libraryId))];
+      const libraryId = folder.libraryId === null ? null : (libraries.has(folder.libraryId) ? folder.libraryId : defaultLibrary);
+      const songIds = [...new Set(folder.songIds.filter(id => songLibraries.has(id) && (libraryId === null || songLibraries.get(id) === libraryId)))];
       return { id: folder.id, libraryId, name: folder.name.slice(0, 80), songIds };
     });
     const practice = {};
@@ -133,7 +133,7 @@ const Library = (() => {
     }
     return {
       songs, folders, practice, libraries: [...libraries.values()], activeLibraryId,
-      activeId: songLibraries.get(data.activeId) === activeLibraryId ? data.activeId
+      activeId: songLibraries.has(data.activeId) ? data.activeId
         : songs.find(song => song.libraryId === activeLibraryId)?.id ?? null,
       rehearsal: tempoSettings(data.rehearsal),
       font: bounded(data.font, 12, 36, 16),
@@ -183,9 +183,9 @@ const Library = (() => {
     const folders = new Map(current.folders.map(folder => [folder.id, folder]));
     for (const folder of imported.folders) {
       const existing = folders.get(folder.id);
-      const libraryId = existing?.libraryId ?? folder.libraryId;
+      const libraryId = existing ? existing.libraryId : folder.libraryId;
       const additions = [...(existing?.songIds ?? []), ...folder.songIds];
-      const songIds = [...new Set(additions.filter(id => songs.get(id)?.libraryId === libraryId))];
+      const songIds = [...new Set(additions.filter(id => songs.has(id) && (libraryId === null || songs.get(id).libraryId === libraryId)))];
       folders.set(folder.id, { ...(existing ?? folder), songIds });
     }
 

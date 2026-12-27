@@ -11,10 +11,10 @@
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./music.js?v=chords-2"></script>
-  <script defer src="./library.js?v=chords-2"></script>
+  <script defer src="./library.js?v=library-3"></script>
   <script defer src="./google-config.js"></script>
   <script defer src="./drive.js"></script>
-  <script defer src="./app.js?v=chords-2"></script>
+  <script defer src="./app.js?v=library-3"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -80,6 +80,7 @@
       <div class="breadcrumb">
         <span data-icon="library"></span><span id="active-library-name">Biblioteca principal</span><span data-icon="chevron-right"></span><strong id="collection-name">Todas as cifras</strong>
         <button type="button" class="icon-button small folder-action" id="edit-folder" aria-label="Editar playlist" title="Editar playlist" data-icon="edit" hidden></button>
+        <button type="button" class="button button-danger folder-action" id="delete-active-playlist" hidden>Excluir playlist</button>
       </div>
 
       <div id="empty-workspace" class="empty-workspace" hidden>
@@ -119,6 +120,7 @@
                 <button type="button" class="button button-quiet" id="open-split"><span data-icon="columns"></span>Dividir tela</button>
                 <button type="button" class="button button-quiet" id="back-library">Acervo</button>
                 <button type="button" class="button button-quiet" id="edit-song"><span data-icon="edit"></span>Editar cifra</button>
+                <button type="button" class="button button-danger" id="delete-reading-song">Excluir cifra</button>
               </div>
             </div>
             <div class="practice-toolbar" aria-label="Controles da cifra">

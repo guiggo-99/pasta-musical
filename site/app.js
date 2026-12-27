@@ -146,6 +146,10 @@ function libraryName(id) {
   return state.libraries.find(library => library.id === id)?.name ?? '';
 }
 
+function songLibraryName(id) {
+  return id === null ? 'Sem biblioteca' : libraryName(id);
+}
+
 function librarySongs(scope = libraryScope) {
   return scope === allLibraries ? state.songs : state.songs.filter(song => song.libraryId === scope);
 }
@@ -162,7 +166,7 @@ function setReadingSong(id) {
   readingId = id;
   state.activeId = id;
   const song = activeSong();
-  if (song) state.activeLibraryId = song.libraryId;
+  if (song && libraryName(song.libraryId)) state.activeLibraryId = song.libraryId;
 }
 
 function availableSplitSongs() {
@@ -192,7 +196,7 @@ function isLibraryHome() {
 }
 
 function workingLibrary(song = activeSong()) {
-  return state.libraries.find(library => library.id === (song?.libraryId ?? libraryScope));
+  return state.libraries.find(library => library.id === (song ? song.libraryId : libraryScope));
 }
 
 function inCollection() {
@@ -241,7 +245,7 @@ function renderLibrary() {
   shell.folders.replaceChildren(...folders.map(folder =>
     navButton({
       id: folder.id, label: folder.name, symbol: 'folder', count: folder.songIds.length,
-      detail: libraryScope === allLibraries ? libraryName(folder.libraryId) : ''
+      detail: libraryScope === allLibraries ? songLibraryName(folder.libraryId) : ''
     })
   ));
   if (!folders.length) shell.folders.append(element('p', 'sidebar-empty', 'Nenhuma playlist criada.'));
@@ -249,10 +253,11 @@ function renderLibrary() {
   const playing = activeSong();
   const showingOutsideCollection = playing && !inCollection().some(song => song.id === playing.id);
   document.querySelector('.breadcrumb').hidden = !libraryScope && !playing;
-  find('active-library-name').textContent = showingOutsideCollection ? libraryName(playing.libraryId) : selectedName;
+  find('active-library-name').textContent = showingOutsideCollection ? songLibraryName(playing.libraryId) : selectedName;
   find('collection-name').textContent = showingOutsideCollection ? 'Cifra'
     : folder?.name ?? (collection === 'favorites' ? 'Favoritas' : 'Todas as cifras');
   find('edit-folder').hidden = !folder || !!showingOutsideCollection;
+  find('delete-active-playlist').hidden = !folder || !!showingOutsideCollection;
   updatePlaylistNav();
   renderSongs();
   renderGlobalSearch();
@@ -290,7 +295,7 @@ function renderGlobalSearch() {
     button.dataset.song = song.id;
     button.setAttribute('aria-current', String(readingId === song.id));
     const label = element('span');
-    label.append(element('strong', '', song.title), element('small', '', libraryName(song.libraryId) + ' · ' + toneLabel(song)));
+    label.append(element('strong', '', song.title), element('small', '', songLibraryName(song.libraryId) + ' · ' + toneLabel(song)));
     button.append(icon('music', 'song-thumb'), label);
     button.addEventListener('click', () => showSongFromMenu(song));
     results.append(button);
@@ -310,7 +315,7 @@ function renderSongs() {
     const label = element('span');
     const tone = toneLabel(song);
     const position = positions.get(song.id);
-    const description = libraryScope === allLibraries ? libraryName(song.libraryId) + ' · ' + tone
+    const description = libraryScope === allLibraries ? songLibraryName(song.libraryId) + ' · ' + tone
       : playlist ? tone : song.example ? 'Cifra de exemplo' : song.artist || tone;
     label.append(element('strong', '', song.title), element('small', '', description));
     if (playlist) {
@@ -406,7 +411,7 @@ function renderOverview() {
   list.replaceChildren(...songs.map(song => {
     const button = element('button', 'song-item overview-song');
     const label = element('span');
-    const detail = libraryScope === allLibraries ? libraryName(song.libraryId) + ' · ' + toneLabel(song) : toneLabel(song);
+    const detail = libraryScope === allLibraries ? songLibraryName(song.libraryId) + ' · ' + toneLabel(song) : toneLabel(song);
     label.append(element('strong', '', song.title), element('small', '', detail));
     button.append(icon('music', 'song-thumb'), label, icon('chevron-right', 'overview-chevron'));
     button.addEventListener('click', () => showSongFromMenu(song, true));
@@ -600,7 +605,7 @@ function renderSplitChoices() {
   const collectionSongs = inCollection();
   const candidates = [...new Set([...collectionSongs, ...availableSplitSongs()])];
   const visible = candidates.filter(song => searchable(song.title + ' ' + song.artist).includes(query));
-  fillChecks(find('split-choices'), visible.map(({ id, title, libraryId }) => ({ id, text: libraryName(libraryScope) === '' ? title + ' · ' + libraryName(libraryId) : title })), splitDraft, 'split');
+  fillChecks(find('split-choices'), visible.map(({ id, title, libraryId }) => ({ id, text: libraryName(libraryScope) === '' ? title + ' · ' + songLibraryName(libraryId) : title })), splitDraft, 'split');
   if (!visible.length) find('split-choices').append(element('p', 'field-help', 'Nenhuma cifra encontrada.'));
   updateSplitChoices();
 }
@@ -762,14 +767,18 @@ function prepareOwnerPicker(picker, owner) {
   picker.closest('label').hidden = Boolean(libraryName(libraryScope) && (!owner || owner === libraryScope));
 }
 
+function songEligibleFolders(libraryId) {
+  return state.folders.filter(folder => folder.libraryId === null || folder.libraryId === libraryId);
+}
+
 function renderSongMembership(members = []) {
-  const folders = libraryPlaylists(find('song-library').value);
+  const folders = songEligibleFolders(find('song-library').value || null);
   find('membership').hidden = !folders.length;
   fillChecks(find('song-folders'), folders.map(({ id, name }) => ({ id, text: name })), members, 'folders');
 }
 
 function renderPlaylistMembers(members = []) {
-  const songs = librarySongs(find('playlist-library').value);
+  const songs = librarySongs(find('playlist-library').value || allLibraries);
   find('folder-membership').hidden = !songs.length;
   const validIds = new Set(songs.map(song => song.id));
   folderOrder = members.filter(id => validIds.has(id));
@@ -800,8 +809,11 @@ function openSong(song) {
   fields.bpm.value = song?.bpm ?? 84;
   fields.chart.value = song?.chart ?? '';
   const picker = find('song-library');
-  prepareOwnerPicker(picker, song?.libraryId);
-  const members = song ? libraryPlaylists(song.libraryId).filter(folder => folder.songIds.includes(song.id)).map(folder => folder.id) : [collection];
+  picker.replaceChildren(new Option('Sem biblioteca', ''), ...state.libraries.map(library => new Option(library.name, library.id)));
+  picker.value = song?.libraryId ?? '';
+  picker.disabled = false;
+  picker.closest('label').hidden = false;
+  const members = song ? songEligibleFolders(song.libraryId).filter(folder => folder.songIds.includes(song.id)).map(folder => folder.id) : [];
   renderSongMembership(members);
   fillEditorTargets();
   shell.songDialog.showModal();
@@ -816,7 +828,11 @@ function openFolder(folder) {
   find('folder-form-title').textContent = folder ? 'Editar playlist' : 'Nova playlist';
   find('delete-folder').hidden = !folder;
   shell.folderForm.elements.name.value = folder?.name ?? '';
-  prepareOwnerPicker(find('playlist-library'), folder?.libraryId);
+  const picker = find('playlist-library');
+  picker.replaceChildren(new Option('Sem biblioteca', ''), ...state.libraries.map(library => new Option(library.name, library.id)));
+  picker.value = folder?.libraryId ?? '';
+  picker.disabled = false;
+  picker.closest('label').hidden = false;
   renderPlaylistMembers(folder?.songIds);
   shell.folderDialog.showModal();
   shell.folderForm.elements.name.focus();
@@ -1187,7 +1203,7 @@ function saveSong(event) {
   const id = current?.id ?? newId();
   const song = {
     id,
-    libraryId: current?.libraryId ?? find('song-library').value,
+    libraryId: find('song-library').value || null,
     title: data.get('title').trim(),
     artist: data.get('artist').trim(),
     key: data.get('key'),
@@ -1208,9 +1224,14 @@ function saveSong(event) {
   }
   state.songs = current ? state.songs.map(item => item.id === id ? song : item) : [song, ...state.songs];
   const members = data.getAll('folders');
-  for (const folder of libraryPlaylists(song.libraryId)) {
-    if (members.includes(folder.id) && !folder.songIds.includes(id)) folder.songIds.push(id);
-    if (!members.includes(folder.id)) folder.songIds = folder.songIds.filter(songId => songId !== id);
+  for (const folder of state.folders) {
+    const belongs = (folder.libraryId === null || folder.libraryId === song.libraryId) && members.includes(folder.id);
+    if (belongs && !folder.songIds.includes(id)) folder.songIds.push(id);
+    if (!belongs) folder.songIds = folder.songIds.filter(songId => songId !== id);
+  }
+  if (libraryScope !== allLibraries && libraryScope !== song.libraryId) {
+    libraryScope = allLibraries;
+    collection = 'all';
   }
   setReadingSong(id);
   if (librarySongs().some(item => item.id === id) && !inCollection().some(item => item.id === id)) collection = 'all';
@@ -1227,12 +1248,13 @@ function saveFolder(event) {
   event.preventDefault();
   if (!validateTrimmed([shell.folderForm.elements.name])) return;
   const data = new FormData(shell.folderForm);
-  const libraryId = find('playlist-library').value;
-  const allowed = new Set(librarySongs(libraryId).map(song => song.id));
+  const libraryId = find('playlist-library').value || null;
+  const allowed = new Set(librarySongs(libraryId ?? allLibraries).map(song => song.id));
   const folder = { id: editingFolder ?? newId(), libraryId, name: data.get('name').trim(), songIds: folderOrder.filter(id => allowed.has(id)) };
   state.folders = editingFolder ? state.folders.map(item => item.id === folder.id ? folder : item) : [...state.folders, folder];
   shell.folderDialog.close();
   shell.search.value = '';
+  if (libraryScope !== allLibraries && libraryScope !== libraryId) libraryScope = allLibraries;
   selectCollection(folder.id);
   saveLibrary();
   notify('Playlist salva.');
@@ -1257,14 +1279,14 @@ function finishDeletion() {
   deletion = null;
   stopPractice();
   if (type === 'song') {
-    shell.songDialog.close();
+    if (shell.songDialog.open) shell.songDialog.close();
     state.songs = state.songs.filter(song => song.id !== id);
     for (const folder of state.folders) folder.songIds = folder.songIds.filter(songId => songId !== id);
     delete state.practice[id];
     selectCollection(collection);
     notify('Cifra excluída.');
   } else {
-    shell.folderDialog.close();
+    if (shell.folderDialog.open) shell.folderDialog.close();
     state.folders = state.folders.filter(folder => folder.id !== id);
     selectCollection('all');
     notify('Playlist excluída.');
@@ -1657,8 +1679,8 @@ find('organize-song-text').addEventListener('click', () => {
     find('song-import-status').textContent = error.message;
   }
 });
-find('song-library').addEventListener('change', () => renderSongMembership());
-find('playlist-library').addEventListener('change', () => renderPlaylistMembers());
+find('song-library').addEventListener('change', () => renderSongMembership([...find('song-folders').querySelectorAll('input:checked')].map(input => input.value)));
+find('playlist-library').addEventListener('change', () => renderPlaylistMembers(folderOrder));
 find('edit-target-key').addEventListener('change', event => {
   find('apply-song-transpose').disabled = !event.target.value;
 });
@@ -1666,8 +1688,10 @@ find('apply-song-transpose').addEventListener('click', applyEditorTransposition)
 find('new-song').addEventListener('click', () => openSong());
 find('empty-new').addEventListener('click', () => openSong());
 find('edit-song').addEventListener('click', () => openSong(activeSong()));
+find('delete-reading-song').addEventListener('click', () => askDeletion('song', activeSong()?.id));
 find('new-folder').addEventListener('click', () => openFolder());
 find('edit-folder').addEventListener('click', () => openFolder(libraryPlaylists().find(item => item.id === collection)));
+find('delete-active-playlist').addEventListener('click', () => askDeletion('folder', libraryPlaylists().find(item => item.id === collection)?.id));
 find('delete-song').addEventListener('click', () => askDeletion('song', editingSong));
 find('delete-folder').addEventListener('click', () => askDeletion('folder', editingFolder));
 shell.confirmDialog.addEventListener('close', finishDeletion);
