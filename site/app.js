@@ -732,6 +732,7 @@ function leaveSplit() {
   const panels = find('split-panels');
   if (panels.refreshSplitLayout) mobileLayout.removeEventListener('change', panels.refreshSplitLayout);
   panels.refreshSplitLayout = null;
+  panels.resetSplitLayout = null;
   panels.replaceChildren();
   renderPlayer();
 }
@@ -809,10 +810,21 @@ function splitFontControls(song, chart) {
 // Ratios are local display preferences, not changes to the chart or playlist.
 function resizedSplitShares(shares, index, delta) {
   const next = [...shares];
-  const pair = next[index] + next[index + 1];
-  const min = Math.min(.14, pair / 2);
-  next[index] = Math.max(min, Math.min(pair - min, next[index] + delta));
-  next[index + 1] = pair - next[index];
+  const min = .12;
+  // The nearest shrinking panel gives up space first; the next panel can
+  // also give up space once that neighbor reaches its minimum.
+  const shrinkIndices = delta >= 0
+    ? next.slice(index + 1).map((_, i) => index + 1 + i)
+    : next.slice(0, index + 1).map((_, i) => index - i);
+  const grow = delta >= 0 ? index : index + 1;
+  let remaining = Math.abs(delta);
+  for (const i of shrinkIndices) {
+    const taken = Math.min(remaining, Math.max(0, next[i] - min));
+    next[i] -= taken;
+    next[grow] += taken;
+    remaining -= taken;
+    if (remaining <= 1e-9) break;
+  }
   return next;
 }
 
@@ -820,7 +832,8 @@ function mountSplitPanels(panels) {
   const container = find('split-panels');
   const count = panels.length;
   const grips = [];
-  const key = () => 'pasta-musical-split-' + count + (mobileLayout.matches ? '-rows' : '-columns');
+  const gripSize = 14;
+  const key = () => 'pasta-musical-split-full-' + count + (mobileLayout.matches ? '-rows' : '-columns');
   const equal = () => Array(count).fill(1 / count);
   function readShares() {
     try {
@@ -835,10 +848,12 @@ function mountSplitPanels(panels) {
   let shares = readShares();
   function apply(next, persist = false) {
     shares = next;
-    container.style.setProperty('--split-tracks', shares.map(v => 'minmax(0,' + (v * 100) + 'fr)').join(' 10px '));
+    container.style.setProperty('--split-tracks', shares.map(v => 'minmax(0,' + (v * 100) + 'fr)').join(' ' + gripSize + 'px '));
     for (const [index, grip] of grips.entries()) {
       grip.setAttribute('aria-orientation', mobileLayout.matches ? 'horizontal' : 'vertical');
-      grip.setAttribute('aria-valuenow', String(Math.round(shares[index] * 100)));
+      grip.setAttribute('aria-valuenow', String(Math.round(shares.slice(0, index + 1).reduce((sum, value) => sum + value, 0) * 100)));
+      grip.setAttribute('aria-valuemin', String(12 * (index + 1)));
+      grip.setAttribute('aria-valuemax', String(100 - 12 * (count - index - 1)));
     }
     if (persist) try { localStorage.setItem(key(), JSON.stringify(shares)); } catch {}
   }
@@ -858,7 +873,7 @@ function mountSplitPanels(panels) {
       const vertical = mobileLayout.matches;
       const rect = container.getBoundingClientRect();
       drag = { id: event.pointerId, vertical, start: vertical ? event.clientY : event.clientX,
-        size: Math.max(1, (vertical ? rect.height : rect.width) - 10 * (count - 1)), shares: [...shares] };
+        size: Math.max(1, (vertical ? rect.height : rect.width) - gripSize * (count - 1)), shares: [...shares] };
       grip.setPointerCapture(event.pointerId);
       grip.classList.add('dragging');
     });
@@ -899,6 +914,7 @@ function mountSplitPanels(panels) {
   apply(shares);
   // Replace the previous orientation callback on every mount.
   if (container.refreshSplitLayout) mobileLayout.removeEventListener('change', container.refreshSplitLayout);
+  container.resetSplitLayout = () => apply(equal(), true);
   container.refreshSplitLayout = () => apply(readShares());
   mobileLayout.addEventListener('change', container.refreshSplitLayout);
 }
@@ -2093,6 +2109,7 @@ find('toggle-degrees').addEventListener('click', toggleDegrees);
 find('split-degrees').addEventListener('click', toggleDegrees);
 find('open-split').addEventListener('click', () => { if (stage) openSplitPicker(); });
 find('change-split').addEventListener('click', openSplitPicker);
+find('reset-split').addEventListener('click', () => find('split-panels').resetSplitLayout?.());
 find('exit-split').addEventListener('click', () => {
   openSingleSong(splitIds.includes(readingId) ? readingId : splitIds[0]);
   find('open-split').focus();
