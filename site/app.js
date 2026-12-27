@@ -49,6 +49,7 @@ let stage = false;
 let collection = 'all';
 let editingSong = null;
 let editingFolder = null;
+let quickPlaylistSongId = null;
 let editingLibrary = null;
 let coverDraft = '';
 let coverRevision = 0;
@@ -345,6 +346,60 @@ function showSongFromMenu(song, focusChart = false) {
   window.scrollTo(0, 0);
 }
 
+function quickPlaylistButton(song) {
+  const button = element('button', 'icon-button small quick-playlist-trigger');
+  const label = 'Adicionar à playlist: ' + song.title;
+  button.setAttribute('aria-label', label);
+  button.title = 'Adicionar à playlist';
+  setIcon(button, 'plus');
+  button.addEventListener('click', () => openQuickPlaylist(song.id));
+  return button;
+}
+
+function quickSongRow(button, song, className = 'quick-song-row') {
+  const row = element('div', className);
+  row.append(button, quickPlaylistButton(song));
+  return row;
+}
+
+function openQuickPlaylist(id) {
+  const song = state.songs.find(item => item.id === id);
+  if (!song) return;
+  stopScroll();
+  showLibrary(false);
+  quickPlaylistSongId = id;
+  const dialog = find('quick-playlist-dialog');
+  find('quick-playlist-song').textContent = song.title;
+  const folders = songEligibleFolders(song.libraryId);
+  const list = find('quick-playlist-choices');
+  list.replaceChildren();
+  for (const folder of folders) {
+    const label = element('label');
+    const input = element('input');
+    const exists = folder.songIds.includes(id);
+    Object.assign(input, { type: 'checkbox', name: 'playlist', value: folder.id, checked: exists, disabled: exists });
+    label.append(input, element('span', '', folder.name + (exists ? ' (já adicionada)' : '')));
+    list.append(label);
+  }
+  find('quick-playlist-empty').hidden = folders.length > 0;
+  find('quick-playlist-submit').disabled = !folders.some(folder => !folder.songIds.includes(id));
+  dialog.showModal();
+}
+
+function addSongToPlaylists(id, playlistIds) {
+  const song = state.songs.find(item => item.id === id);
+  if (!song) return 0;
+  let added = 0;
+  for (const folder of songEligibleFolders(song.libraryId)) {
+    if (playlistIds.includes(folder.id) && !folder.songIds.includes(id)) {
+      folder.songIds.push(id);
+      added++;
+    }
+  }
+  if (added) saveLibrary();
+  return added;
+}
+
 function renderGlobalSearch() {
   const query = searchable(shell.search.value.trim());
   const results = find('global-search-results');
@@ -362,7 +417,7 @@ function renderGlobalSearch() {
     label.append(element('strong', '', song.title), element('small', '', songLibraryName(song.libraryId) + ' · ' + toneLabel(song)));
     button.append(icon('music', 'song-thumb'), label);
     button.addEventListener('click', () => showSongFromMenu(song));
-    results.append(button);
+    results.append(quickSongRow(button, song));
   }
   if (!results.children.length) results.append(element('p', 'sidebar-empty', 'Nenhuma cifra encontrada.'));
 }
@@ -391,9 +446,9 @@ function renderSongs() {
     }
     button.append(label);
     button.addEventListener('click', () => showSongFromMenu(song));
-    if (!playlist) return button;
-    const row = element('div', 'playlist-track');
-    row.append(button, trackOrderControls(playlist, song));
+    if (!playlist) return quickSongRow(button, song);
+    const row = element('div', 'playlist-track quick-playlist-track');
+    row.append(button, quickPlaylistButton(song), trackOrderControls(playlist, song));
     return row;
   }));
   if (!order.length) shell.songs.append(element('p', 'sidebar-empty', 'Nenhuma cifra nesta coleção.'));
@@ -479,7 +534,7 @@ function renderOverview() {
     label.append(element('strong', '', song.title), element('small', '', detail));
     button.append(icon('music', 'song-thumb'), label, icon('chevron-right', 'overview-chevron'));
     button.addEventListener('click', () => showSongFromMenu(song, true));
-    return button;
+    return quickSongRow(button, song, 'quick-song-row overview-track');
   }));
   if (!songs.length) list.append(element('p', 'sidebar-empty',
     collection === 'favorites' ? 'Nenhuma cifra favorita neste acervo.' : 'Nenhuma cifra nesta lista.'));
@@ -499,7 +554,6 @@ function renderPlayer() {
   find('favorite').hidden = !song;
   find('edit-library-cover').hidden = !overview || !library;
   find('hero-meta').hidden = !song;
-  find('back-library').hidden = !libraryScope;
   const cover = Library.validCover(library?.cover);
   const hero = document.querySelector('.hero');
   if (cover) hero.style.setProperty('--library-cover', 'url("' + cover + '")');
@@ -884,7 +938,7 @@ function openSong(song) {
   (song ? fields.title : find('song-paste-text')).focus();
 }
 
-function openFolder(folder) {
+function openFolder(folder, initialSongId = null) {
   stopScroll();
   showLibrary(false);
   editingFolder = folder?.id ?? null;
@@ -897,7 +951,7 @@ function openFolder(folder) {
   picker.value = folder?.libraryId ?? '';
   picker.disabled = false;
   picker.closest('label').hidden = false;
-  renderPlaylistMembers(folder?.songIds);
+  renderPlaylistMembers(folder?.songIds ?? (initialSongId ? [initialSongId] : []));
   shell.folderDialog.showModal();
   shell.folderForm.elements.name.focus();
 }
@@ -1564,24 +1618,29 @@ function applyDisplay() {
   const { metronome, scroll, video } = state.display;
   const overview = isLibraryHome();
   const hasSong = Boolean(activeSong());
-  const showScrollPanel = scroll && !splitIds.length;
-  const showVideo = video && !splitIds.length && Boolean(videoOwner());
+  const stageTools = stage && hasSong && !splitIds.length;
+  const showMetronome = stageTools && metronome;
+  const showScrollPanel = stageTools && scroll;
+  const showVideo = stageTools && video && Boolean(videoOwner());
   find('display-metro').checked = metronome;
   find('display-scroll').checked = scroll;
   find('display-video').checked = video;
-  document.querySelector('.metronome').hidden = !metronome;
+  find('open-display').hidden = !stage;
+  find('open-split').hidden = !stageTools;
+  document.querySelector('.metronome').hidden = !showMetronome;
   document.querySelector('.scroll-card').hidden = !showScrollPanel;
   find('scroll-overview-tip').hidden = !overview;
   find('toggle-scroll').disabled = !hasSong;
-  find('reader-scroll').hidden = !scroll;
-  find('practice-tools').hidden = !metronome && !showScrollPanel;
-  find('mobile-tools').hidden = overview || (!metronome && !showScrollPanel);
+  find('reader-scroll').hidden = !showScrollPanel;
+  find('practice-tools').hidden = !showMetronome && !showScrollPanel;
+  find('mobile-tools').hidden = !stageTools || (!showMetronome && !showScrollPanel);
   find('video-card').hidden = !showVideo;
-  if (!video) stopVideo();
-  if (!scroll) stopScroll();
-  const inlineTools = overview || !mobileLayout.matches;
-  find('practice-side').hidden = !showVideo && (!inlineTools || (!metronome && !showScrollPanel));
-  document.body.classList.toggle('without-tools', !metronome && !scroll && !showVideo);
+  if (!showVideo) stopVideo();
+  if (!showScrollPanel) stopScroll();
+  if (!showMetronome) stopMetronome();
+  const inlineTools = !mobileLayout.matches;
+  find('practice-side').hidden = !showVideo && (!inlineTools || (!showMetronome && !showScrollPanel));
+  document.body.classList.toggle('without-tools', !showMetronome && !showScrollPanel && !showVideo);
 }
 
 function setStage(enabled) {
@@ -1597,6 +1656,8 @@ function setStage(enabled) {
   setIcon(button.firstElementChild, stage ? 'collapse' : 'expand');
   find('stage-label').textContent = stage ? 'Sair do palco' : 'Modo palco';
   find('sheet-label').textContent = stage ? activeSong().title : 'Cifra';
+  if (!stage) stopPractice();
+  positionTools();
   window.scrollTo(0, 0);
 }
 
@@ -1676,7 +1737,7 @@ mobileLayout.addEventListener('change', () => {
   positionTools();
 });
 find('mobile-tools').addEventListener('click', () => {
-  if (!activeSong()) {
+  if (!stage || !activeSong()) {
     notify('Abra uma cifra para usar as ferramentas.');
     return;
   }
@@ -1714,7 +1775,6 @@ find('edit-library-cover').addEventListener('click', () => openLibraryEditor(wor
 find('edit-video').addEventListener('click', editVideo);
 find('toggle-video').addEventListener('click', toggleVideo);
 find('video-form').addEventListener('submit', saveVideo);
-find('back-library').addEventListener('click', () => selectCollection(collection));
 find('song-key').addEventListener('change', () => {
   fillEditorTargets();
   updateEditorPreview();
@@ -1753,6 +1813,20 @@ find('apply-song-transpose').addEventListener('click', applyEditorTransposition)
 find('new-song').addEventListener('click', () => openSong());
 find('empty-new').addEventListener('click', () => openSong());
 find('edit-song').addEventListener('click', () => openSong(activeSong()));
+find('quick-playlist-reader').addEventListener('click', () => openQuickPlaylist(activeSong()?.id));
+find('quick-playlist-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const added = addSongToPlaylists(quickPlaylistSongId, new FormData(event.currentTarget).getAll('playlist'));
+  find('quick-playlist-dialog').close();
+  quickPlaylistSongId = null;
+  if (added) { renderLibrary(); if (isLibraryHome()) renderOverview(); notify('Cifra adicionada à playlist.'); }
+});
+find('quick-new-playlist').addEventListener('click', () => {
+  const id = quickPlaylistSongId;
+  quickPlaylistSongId = null;
+  find('quick-playlist-dialog').close();
+  openFolder(undefined, id);
+});
 find('delete-reading-song').addEventListener('click', () => askDeletion('song', activeSong()?.id));
 find('new-folder').addEventListener('click', () => openFolder());
 find('edit-folder').addEventListener('click', () => openFolder(libraryPlaylists().find(item => item.id === collection)));
@@ -1793,7 +1867,7 @@ function toggleDegrees() {
 }
 find('toggle-degrees').addEventListener('click', toggleDegrees);
 find('split-degrees').addEventListener('click', toggleDegrees);
-find('open-split').addEventListener('click', openSplitPicker);
+find('open-split').addEventListener('click', () => { if (stage) openSplitPicker(); });
 find('change-split').addEventListener('click', openSplitPicker);
 find('exit-split').addEventListener('click', () => {
   openSingleSong(splitIds.includes(readingId) ? readingId : splitIds[0]);
@@ -1842,7 +1916,7 @@ shell.meter.addEventListener('change', () => {
 find('tap').addEventListener('click', tapTempo);
 find('toggle-metro').addEventListener('click', toggleMetronome);
 
-find('open-display').addEventListener('click', () => find('display-dialog').showModal());
+find('open-display').addEventListener('click', () => { if (stage) find('display-dialog').showModal(); });
 find('toggle-stage').addEventListener('click', () => setStage(!stage));
 for (const [id, name] of [['display-metro', 'metronome'], ['display-scroll', 'scroll'], ['display-video', 'video']]) {
   find(id).addEventListener('change', event => {

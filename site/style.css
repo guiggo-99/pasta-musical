@@ -355,7 +355,7 @@ fieldset input { accent-color: var(--accent); }
 .without-tools .practice-grid { grid-template-columns: minmax(0, 1fr); }
 .is-stage .layout { display: block; }
 .is-stage .library, .is-stage .library-toggle, .is-stage #new-song,
-.is-stage .breadcrumb, .is-stage .hero, .is-stage #open-split, .is-stage #edit-song { display: none; }
+.is-stage .breadcrumb, .is-stage .hero, .is-stage #edit-song, .is-stage #delete-reading-song { display: none; }
 .is-stage .workspace { max-width: 1220px; padding-top: 15px; }
 .is-stage.without-tools .workspace { max-width: 1000px; }
 .is-stage .practice-grid { margin-top: 0; }
@@ -445,7 +445,7 @@ fieldset input { accent-color: var(--accent); }
 .overview-song + .overview-song { border-top-color: var(--rule); }
 .overview-song small { white-space: normal; }
 .overview-chevron { color: var(--muted); }
-.is-stage #back-library { display: none; }
+
 .video-card .field-help, .scroll-card .field-help { margin: 8px 0; color: var(--muted); }
 .video-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .video-actions .button { text-decoration: none; min-height: 35px; padding-inline: 9px; }
@@ -480,3 +480,15 @@ body:not(.is-library-home) .practice-side:has(.video-slot:not([hidden])) .video-
   .library-resize:hover, .library-resize:focus-visible, .resizing-library .library-resize { background: var(--accent); opacity: .65; }
   .resizing-library { cursor: col-resize; user-select: none; }
 }
+
+/* Atalhos de playlist, sem aninhar botões. */
+.quick-song-row { display: grid; grid-template-columns: minmax(0,1fr) 30px; gap: 3px; align-items: center; }
+.quick-playlist-track { grid-template-columns: minmax(0,1fr) 30px 30px; }
+.quick-playlist-trigger { color: var(--muted); }
+.quick-playlist-trigger:hover, .quick-playlist-trigger:focus-visible { color: var(--ink); background: #333; }
+.quick-playlist-choices { display: grid; gap: 10px; margin-block: 16px; max-height: min(43vh, 280px); overflow: auto; }
+.quick-playlist-choices label { display: flex; align-items: center; gap: 9px; padding: 6px; }
+.quick-playlist-choices input { width: 18px; height: 18px; flex: none; }
+#quick-playlist-empty { color: var(--muted); }
+.overview-track + .overview-track { border-top: 1px solid var(--rule); }
+.is-stage #quick-playlist-reader { display: none; }

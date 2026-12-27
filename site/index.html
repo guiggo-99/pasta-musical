@@ -9,12 +9,12 @@
   <title>Pasta Musical</title>
   <link rel="icon" type="image/png" href="./assets/mark.png">
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=sidebar-4">
+  <link rel="stylesheet" href="./style.css?v=quick-1">
   <script defer src="./music.js?v=chords-2"></script>
   <script defer src="./library.js?v=save-1"></script>
   <script defer src="./google-config.js"></script>
   <script defer src="./drive.js?v=save-1"></script>
-  <script defer src="./app.js?v=save-1"></script>
+  <script defer src="./app.js?v=quick-1"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -33,7 +33,7 @@
       <img class="brand-mark" src="./assets/mark.png" alt="" width="42" height="42"><span>Pasta<span class="brand-accent"> Musical</span></span>
     </button>
     <div class="header-actions">
-      <button class="button button-quiet settings-button" id="open-display" type="button" aria-label="Configurar tela" title="Configurar tela"><span data-icon="layout"></span><span class="header-label">Tela</span></button>
+      <button class="button button-quiet settings-button" id="open-display" type="button" aria-label="Configurar tela" title="Configurar tela"><span data-icon="layout"></span><span class="header-label">Tela do palco</span></button>
       <button class="icon-button mobile-tools" id="mobile-tools" type="button" aria-label="Ferramentas de ensaio" aria-controls="tools-dialog" aria-haspopup="dialog" data-icon="metronome"></button>
       <button class="button button-primary" id="new-song" type="button" aria-label="Nova cifra"><span data-icon="plus"></span><span class="header-label">Nova cifra</span></button>
       <button class="button button-quiet" id="save-now" type="button" aria-label="Salvar alterações no Google Drive" title="Salvar alterações no Google Drive"><span data-icon="upload"></span><span class="header-label" id="save-now-label">Salvar</span></button>
@@ -120,7 +120,7 @@
               <div class="paper-actions" id="sheet-actions">
                 <button type="button" class="button stage-button" id="toggle-stage" aria-pressed="false"><span data-icon="expand"></span><span id="stage-label">Modo palco</span></button>
                 <button type="button" class="button button-quiet" id="open-split"><span data-icon="columns"></span>Dividir tela</button>
-                <button type="button" class="button button-quiet" id="back-library">Acervo</button>
+                <button type="button" class="button button-quiet" id="quick-playlist-reader"><span data-icon="plus"></span>Playlist</button>
                 <button type="button" class="button button-quiet" id="edit-song"><span data-icon="edit"></span>Editar cifra</button>
                 <button type="button" class="button button-danger" id="delete-reading-song">Excluir cifra</button>
               </div>
@@ -207,11 +207,11 @@
 
   <dialog id="display-dialog" aria-labelledby="display-title">
     <div class="dialog-content">
-      <div class="dialog-heading"><h2 id="display-title">Tela</h2><button class="icon-button" type="button" data-close="display-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <div class="dialog-heading"><h2 id="display-title">Tela do palco</h2><button class="icon-button" type="button" data-close="display-dialog" aria-label="Fechar" data-icon="close"></button></div>
       <label class="preference"><span><strong>Metrônomo</strong><small>Mostra o painel de andamento.</small></span><input type="checkbox" id="display-metro" role="switch"></label>
       <label class="preference"><span><strong>Rolagem automática</strong><small>Mostra os controles de rolagem da cifra.</small></span><input type="checkbox" id="display-scroll" role="switch"></label>
       <label class="preference"><span><strong>YouTube</strong><small>Mostra o player de ensaio.</small></span><input type="checkbox" id="display-video" role="switch"></label>
-      <p class="field-help">Essas escolhas também valem no Modo palco.</p>
+      <p class="field-help">Escolha quais ferramentas aparecem no Modo palco.</p>
     </div>
   </dialog>
 
@@ -355,6 +355,15 @@
         <button class="button button-quiet" type="button" data-close="folder-dialog">Cancelar</button>
         <button class="button button-primary" type="submit">Salvar playlist</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="quick-playlist-dialog" aria-labelledby="quick-playlist-title">
+    <form id="quick-playlist-form">
+      <div class="dialog-heading"><h2 id="quick-playlist-title">Adicionar à playlist</h2><button class="icon-button" type="button" data-close="quick-playlist-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <p id="quick-playlist-song"></p>
+      <fieldset id="quick-playlist-choices" class="quick-playlist-choices"></fieldset>
+      <p id="quick-playlist-empty" class="field-help" hidden>Nenhuma playlist disponível nesta biblioteca. Você pode criar uma playlist geral abaixo.</p>
+      <div class="dialog-actions"><button type="button" class="button button-quiet" id="quick-new-playlist">Nova playlist</button><button type="button" class="button button-quiet" data-close="quick-playlist-dialog">Cancelar</button><button type="submit" class="button button-primary" id="quick-playlist-submit">Adicionar</button></div>
     </form>
   </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
