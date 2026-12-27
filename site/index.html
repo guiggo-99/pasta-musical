@@ -9,12 +9,12 @@
   <title>Pasta Musical</title>
   <link rel="icon" type="image/png" href="./assets/mark.png">
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=stage-autofit-4">
+  <link rel="stylesheet" href="./style.css?v=stage-wrap-theme-5">
   <script defer src="./music.js?v=chords-2"></script>
   <script defer src="./library.js?v=stage-resize-2"></script>
   <script defer src="./google-config.js"></script>
   <script defer src="./drive.js?v=save-1"></script>
-  <script defer src="./app.js?v=stage-autofit-4"></script>
+  <script defer src="./app.js?v=stage-wrap-theme-5"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -33,6 +33,7 @@
       <img class="brand-mark" src="./assets/mark.png" alt="" width="42" height="42"><span>Pasta<span class="brand-accent"> Musical</span></span>
     </button>
     <div class="header-actions">
+      <button type="button" class="button button-outline theme-toggle" data-theme-toggle aria-label="Modo claro"><span class="theme-symbol" aria-hidden="true">☀</span><span class="theme-label">Modo claro</span></button>
       <button type="button" class="button button-outline" id="stage-plan-edit" aria-label="Editar repertório do palco" title="Editar repertório do palco" hidden><span data-icon="edit"></span><span class="header-label">Repertório</span></button>
       <button type="button" class="button stage-button" id="toggle-stage" hidden aria-pressed="false"><span data-icon="collapse"></span><span id="stage-label">Sair do palco</span></button>
       <button class="button button-quiet settings-button" id="open-display" type="button" aria-label="Configurar tela" title="Configurar tela"><span data-icon="layout"></span><span class="header-label">Tela do palco</span></button>
@@ -200,6 +201,7 @@
         <div class="split-heading">
           <h1 id="split-title">Leitura dividida</h1>
           <div class="paper-actions">
+            <button type="button" class="button button-outline theme-toggle" data-theme-toggle aria-label="Modo claro"><span class="theme-symbol" aria-hidden="true">☀</span><span class="theme-label">Modo claro</span></button>
             <button type="button" class="button reading-button degrees-button" id="split-degrees" aria-pressed="false">Graus</button>
             <button type="button" class="button button-outline" id="reset-split">Igualar painéis</button>
             <button type="button" class="button button-outline" id="change-split">Escolher cifras</button>
@@ -218,6 +220,7 @@
       <label>Buscar cifras<input type="search" id="stage-plan-search" placeholder="Nome da cifra"></label>
       <fieldset class="stage-plan-choices"><legend>Escolher cifras</legend><div id="stage-plan-choices"></div></fieldset>
       <fieldset><legend>Sequência de apresentação</legend><ol id="stage-plan-order" class="stage-plan-order"></ol><p class="field-help" id="stage-plan-empty">Escolha uma playlist ou adicione cifras para começar.</p></fieldset>
+      <label id="stage-plan-save-order-row" class="stage-save-order" hidden><input type="checkbox" id="stage-plan-save-order"> Salvar a nova ordem também na playlist original</label>
       <fieldset class="stage-plan-tools"><legend>Ferramentas do palco</legend><label><input type="checkbox" id="stage-plan-metro"> Metrônomo</label><label><input type="checkbox" id="stage-plan-scroll"> Rolagem automática</label><label><input type="checkbox" id="stage-plan-video"> YouTube</label></fieldset>
       <div class="dialog-actions"><button type="button" class="button button-quiet" data-close="stage-plan-dialog">Cancelar</button><button type="submit" class="button button-primary" id="stage-plan-start">Iniciar palco</button></div>
     </form>

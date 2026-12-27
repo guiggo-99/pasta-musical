@@ -649,7 +649,14 @@ function renderSongChart(target, song, settings = songPractice(song)) {
   const fragment = document.createDocumentFragment();
   target.classList.toggle('with-degrees', state.showDegrees);
   const { offset } = settings;
-  for (const line of Music.parseChart(song.chart, song.key, offset, state.showDegrees)) {
+  const lines = Music.parseChart(song.chart, song.key, offset, state.showDegrees);
+  if (target.classList.contains('split-chart')) {
+    target.splitLines = lines;
+    target.splitLayoutKey = null;
+    target.fitSplitChart?.();
+    return;
+  }
+  for (const line of lines) {
     const row = element('div', 'chart-line');
     if (line.kind === 'section') {
       row.classList.add('section');
@@ -680,7 +687,6 @@ function renderSongChart(target, song, settings = songPractice(song)) {
     fragment.append(row);
   }
   target.replaceChildren(fragment);
-  target.fitSplitChart?.();
 }
 
 function changeKey(delta) {
@@ -778,10 +784,141 @@ function openSingleSong(id) {
   window.scrollTo(0, 0);
 }
 
-// Scale all monospace lines together; never wrap chords independently of lyrics.
-function fittedChartFont(preferred, available, lineWidth, measuredFont = preferred) {
-  if (!(available > 0) || !(lineWidth > 0) || lineWidth <= available) return Math.min(preferred, measuredFont);
-  return Math.max(.5, Math.min(preferred, Math.floor(available / lineWidth * measuredFont * 10) / 10));
+// A wrap point applies to the chord line and its lyric line together.
+// This keeps the character columns aligned instead of scaling or breaking a chord.
+function wrapChartRanges(text, tokens, columns) {
+  const total = Math.max(text.length, ...tokens.map(token => token.start + token.columns), 0);
+  const result = [];
+  const limit = Math.max(1, Math.floor(columns));
+  const crossing = cut => tokens.find(token => token.start < cut && cut < token.start + token.columns);
+  for (let start = 0; start < total;) {
+    let end = Math.min(total, start + limit);
+    if (end < total) {
+      let natural = 0;
+      for (let cut = end; cut > start; cut--) {
+        // Prefer a space or a complete chord boundary over breaking a word.
+        const whitespace = /\s/.test(text[cut - 1] ?? '') || /\s/.test(text[cut] ?? '');
+        const chordBoundary = cut >= text.length && tokens.some(token => token.start === cut || token.start + token.columns === cut);
+        if (cut >= start + Math.ceil(limit / 3) && (whitespace || chordBoundary) && !crossing(cut)) {
+          natural = cut;
+          break;
+        }
+      }
+      if (natural) end = natural;
+      else {
+        const token = crossing(end);
+        if (token) end = token.start > start ? token.start : token.start + token.columns;
+      }
+    }
+    if (end <= start) end = Math.min(total, start + limit);
+    result.push({ start, end });
+    start = end;
+  }
+  return result.length ? result : [{ start: 0, end: 0 }];
+}
+
+function chartChordColumns(chords) {
+  let cursor = 0;
+  return chords.map(token => {
+    cursor += token.padding;
+    const positioned = { ...token, start: cursor };
+    cursor += token.columns;
+    return positioned;
+  });
+}
+
+function chartInlineColumns(pieces) {
+  let text = '';
+  const tokens = [];
+  for (const piece of pieces) {
+    const columns = Math.max(piece.chord.length, piece.degree.length);
+    const start = text.length;
+    if (piece.chord) tokens.push({ start, columns, text: piece.chord, degree: piece.degree, chord: true });
+    text += piece.text.padEnd(Math.max(columns, piece.text.length), ' ');
+  }
+  return { text, tokens };
+}
+
+function buildWrappedChart(lines, columns, degrees) {
+  const out = [];
+  const add = (kind, line, start, text, tokens = []) => out.push({ kind, line, start, text, tokens });
+  const addPair = (text, tokens, chordLine, lyricLine) => {
+    for (const range of wrapChartRanges(text, tokens, columns)) {
+      const positioned = tokens.filter(t => t.start >= range.start && t.start < range.end)
+        .map(t => ({ ...t, start: t.start - range.start }));
+      if (positioned.length) add('chords', chordLine, range.start, '', positioned);
+      if (lyricLine !== null && range.start < text.length) add('lyrics', lyricLine, range.start, text.slice(range.start, range.end));
+    }
+  };
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (line.kind === 'section') add('section', index, 0, line.text);
+    else if (line.kind === 'inline') {
+      const { text, tokens } = chartInlineColumns(line.pieces);
+      addPair(text, tokens, index, index);
+    } else if (line.kind === 'chords') {
+      const next = lines[index + 1];
+      const paired = next?.kind === 'lyrics' && next.text.trim() !== '';
+      addPair(paired ? next.text : '', chartChordColumns(line.chords), index, paired ? index + 1 : null);
+      if (paired) index++;
+    } else {
+      for (const range of wrapChartRanges(line.text, [], columns)) {
+        add('lyrics', index, range.start, line.text.slice(range.start, range.end));
+      }
+    }
+  }
+  return out;
+}
+
+function reflowSplitChart(chart) {
+  if (!chart.isConnected || chart.clientWidth <= 0 || !chart.splitLines) return;
+  const style = getComputedStyle(chart);
+  const probe = element('span', 'split-column-probe');
+  chart.append(probe);
+  const charWidth = probe.getBoundingClientRect().width / 20;
+  probe.remove();
+  if (!(charWidth > 0)) return;
+  const space = chart.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const columns = Math.max(1, Math.floor((space - 3) / charWidth));
+  const degrees = chart.classList.contains('with-degrees');
+  const layoutKey = columns + ':' + style.fontSize + ':' + degrees;
+  if (chart.splitLayoutKey === layoutKey) return;
+  chart.splitLayoutKey = layoutKey;
+  const oldTop = chart.scrollTop;
+  const previous = [...chart.children].find(row => row.offsetTop + row.offsetHeight > oldTop && row.dataset.sourceLine !== undefined);
+  const anchor = previous ? { line: previous.dataset.sourceLine, start: Number(previous.dataset.sourceStart), kind: previous.dataset.sourceKind,
+    delta: oldTop - previous.offsetTop } : null;
+  const fragment = document.createDocumentFragment();
+  for (const value of buildWrappedChart(chart.splitLines, columns, degrees)) {
+    const row = element('div', 'chart-line');
+    row.dataset.sourceLine = String(value.line);
+    row.dataset.sourceStart = String(value.start);
+    row.dataset.sourceKind = value.kind;
+    if (value.kind === 'section') {
+      row.classList.add('section');
+      row.textContent = value.text;
+    } else if (value.kind === 'chords') {
+      let cursor = 0;
+      for (const token of value.tokens) {
+        row.append(' '.repeat(Math.max(0, token.start - cursor)));
+        if (degrees) {
+          const block = element('span', 'degree-piece');
+          block.style.minWidth = token.columns + 'ch';
+          block.append(element('span', 'degree', token.degree), element('span', token.chord ? 'chord' : '', token.text));
+          row.append(block);
+        } else row.append(token.chord ? element('span', 'chord', token.text) : token.text);
+        cursor = token.start + token.columns;
+      }
+    } else row.textContent = value.text;
+    fragment.append(row);
+  }
+  chart.replaceChildren(fragment);
+  if (oldTop > 0 && anchor) {
+    const rows = [...chart.children].filter(row => row.dataset.sourceLine === anchor.line && row.dataset.sourceKind === anchor.kind &&
+      Number(row.dataset.sourceStart) <= anchor.start);
+    const match = rows.at(-1);
+    chart.scrollTop = match ? Math.max(0, match.offsetTop + anchor.delta) : oldTop;
+  } else chart.scrollTop = 0;
 }
 
 const splitFitObserver = typeof ResizeObserver === 'function'
@@ -808,42 +945,13 @@ function splitFontControls(song, chart) {
   stepper.append(smaller, size, larger);
 
   function update() {
-    const preferred = settings.splitFont ?? state.font;
-    smaller.disabled = preferred <= 12;
-    larger.disabled = preferred >= 36;
-    if (!chart.isConnected || chart.clientWidth <= 0) {
-      chart.style.setProperty('--chart-size', preferred + 'px');
-      size.value = preferred;
-      return;
-    }
-    const oldSize = parseFloat(getComputedStyle(chart).fontSize);
-    const oldEnd = Math.max(0, chart.scrollHeight - chart.clientHeight);
-    const progress = oldEnd ? chart.scrollTop / oldEnd : 0;
-    const oldTop = chart.scrollTop;
-    const lines = [...chart.querySelectorAll('.chart-line:not(.section)')];
-    const measure = () => lines.reduce((max, line) => Math.max(max, line.getBoundingClientRect().width), 0);
-    const available = () => {
-      const style = getComputedStyle(chart);
-      return Math.max(1, chart.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 2);
-    };
-    chart.style.setProperty('--chart-size', preferred + 'px');
-    let fitted = fittedChartFont(preferred, available(), measure());
-    chart.style.setProperty('--chart-size', fitted + 'px');
-    // Recheck rounding and any changes to scrollbar width.
-    for (let i = 0; i < 2; i++) {
-      const width = measure();
-      const next = fittedChartFont(preferred, available(), width, fitted);
-      if (next >= fitted) break;
-      fitted = next;
-      chart.style.setProperty('--chart-size', fitted + 'px');
-    }
-    if (Math.abs(oldSize - fitted) > .05) {
-      chart.scrollTop = progress * Math.max(0, chart.scrollHeight - chart.clientHeight);
-    } else {
-      chart.scrollTop = oldTop;
-    }
-    size.value = Number(fitted.toFixed(1));
-    size.title = 'Letra ajustada: ' + fitted + ' px · Preferência: ' + preferred + ' px';
+    const value = settings.splitFont ?? state.font;
+    chart.style.setProperty('--chart-size', value + 'px');
+    size.value = value;
+    size.title = 'Tamanho da letra: ' + value + ' px';
+    smaller.disabled = value <= 12;
+    larger.disabled = value >= 36;
+    reflowSplitChart(chart);
   }
   chart.fitSplitChart = update;
 
@@ -1880,7 +1988,6 @@ function renderStagePlanner() {
       button.disabled = target < 0 || target >= stageDraft.length;
       button.addEventListener('click', () => {
         [stageDraft[index], stageDraft[target]] = [stageDraft[target], stageDraft[index]];
-        find('stage-plan-source').value = '';
         renderStagePlanner();
       });
       row.append(button);
@@ -1898,15 +2005,27 @@ function renderStagePlanner() {
     item.append(row);
     return item;
   }));
+  const selected = state.folders.find(folder => folder.id === find('stage-plan-source').value);
+  const changed = Boolean(selected && sameStageMembers(selected.songIds, stageDraft) && !sameStageOrder(selected.songIds, stageDraft));
+  find('stage-plan-save-order-row').hidden = !changed;
+  if (!changed) find('stage-plan-save-order').checked = false;
   find('stage-plan-empty').hidden = stageDraft.length > 0;
   find('stage-plan-start').disabled = stageDraft.length === 0;
 }
 
+function sameStageMembers(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every(id => b.includes(id));
+}
+function sameStageOrder(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((id, i) => id === b[i]);
+}
 function openStagePlanner() {
   stopScroll();
   showLibrary(false);
   const linkedPlaylist = state.folders.find(folder => folder.id === state.stagePlan?.playlistId);
-  stageDraft = [...(linkedPlaylist?.songIds ?? state.stagePlan?.songIds ?? [])];
+  const saved = state.stagePlan?.songIds ?? [];
+  stageDraft = [...(linkedPlaylist && !sameStageMembers(linkedPlaylist.songIds, saved) ? linkedPlaylist.songIds : saved)];
+  find('stage-plan-save-order').checked = false;
   const source = find('stage-plan-source');
   source.replaceChildren(new Option('Sequência personalizada', ''), ...state.folders.map(folder => new Option(folder.name + ' · ' + songLibraryName(folder.libraryId), folder.id)));
   source.value = state.stagePlan?.playlistId ?? '';
@@ -1925,7 +2044,12 @@ function applyStagePlan(event) {
   const songIds = [...new Set(stageDraft.filter(id => valid.has(id)))];
   if (!songIds.length) return;
   const target = stage && songIds.includes(readingId) ? readingId : songIds[0];
-  state.stagePlan = { songIds, playlistId: find('stage-plan-source').value || null };
+  const selected = state.folders.find(folder => folder.id === find('stage-plan-source').value);
+  const selectedPlaylist = selected && sameStageMembers(selected.songIds, songIds) ? selected : null;
+  if (selectedPlaylist && find('stage-plan-save-order').checked && !find('stage-plan-save-order-row').hidden) {
+    selectedPlaylist.songIds = [...songIds];
+  }
+  state.stagePlan = { songIds, playlistId: selectedPlaylist?.id ?? null };
   state.display = { metronome: find('stage-plan-metro').checked, scroll: find('stage-plan-scroll').checked, video: find('stage-plan-video').checked };
   leaveSplit();
   stopPractice();
@@ -1986,6 +2110,26 @@ async function importLibrary(event) {
   }
 }
 
+function applyTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  for (const button of document.querySelectorAll('[data-theme-toggle]')) {
+    const label = light ? 'Modo escuro' : 'Modo claro';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.querySelector('.theme-symbol').textContent = light ? '☾' : '☀';
+    button.querySelector('.theme-label').textContent = label;
+  }
+}
+try { applyTheme(localStorage.getItem('pasta-musical-theme')); } catch { applyTheme('dark'); }
+for (const button of document.querySelectorAll('[data-theme-toggle]')) {
+  button.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    applyTheme(next);
+    try { localStorage.setItem('pasta-musical-theme', next); } catch {}
+    queueSplitFit();
+  });
+}
 for (const node of document.querySelectorAll('[data-icon]')) setIcon(node, node.dataset.icon);
 for (const [label, suffix] of [['Maior', ''], ['Menor', 'm']]) {
   const group = element('optgroup');
@@ -2226,6 +2370,7 @@ find('stage-plan-edit').addEventListener('click', openStagePlanner);
 find('toggle-stage').addEventListener('click', () => { setStage(false); renderLibrary(); renderPlayer(); });
 find('stage-plan-search').addEventListener('input', renderStagePlanner);
 find('stage-plan-source').addEventListener('change', event => {
+  find('stage-plan-save-order').checked = false;
   const playlist = state.folders.find(folder => folder.id === event.target.value);
   if (playlist) stageDraft = [...playlist.songIds];
   renderStagePlanner();
