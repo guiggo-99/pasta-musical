@@ -230,6 +230,7 @@ function activeSong() {
 }
 
 function setReadingSong(id) {
+  if (readingId !== id) shell.chart.scrollTop = 0;
   readingId = id;
   state.activeId = id;
   const song = activeSong();
@@ -723,11 +724,15 @@ function navigatePlaylist(delta) {
 
 function leaveSplit() {
   if (!splitIds.length) return;
+  stopScroll();
   splitIds = [];
   document.body.classList.remove('is-split');
   applyDisplay();
   find('split-view').hidden = true;
-  find('split-panels').replaceChildren();
+  const panels = find('split-panels');
+  if (panels.refreshSplitLayout) mobileLayout.removeEventListener('change', panels.refreshSplitLayout);
+  panels.refreshSplitLayout = null;
+  panels.replaceChildren();
   renderPlayer();
 }
 
@@ -801,6 +806,103 @@ function splitFontControls(song, chart) {
   return stepper;
 }
 
+// Ratios are local display preferences, not changes to the chart or playlist.
+function resizedSplitShares(shares, index, delta) {
+  const next = [...shares];
+  const pair = next[index] + next[index + 1];
+  const min = Math.min(.14, pair / 2);
+  next[index] = Math.max(min, Math.min(pair - min, next[index] + delta));
+  next[index + 1] = pair - next[index];
+  return next;
+}
+
+function mountSplitPanels(panels) {
+  const container = find('split-panels');
+  const count = panels.length;
+  const grips = [];
+  const key = () => 'pasta-musical-split-' + count + (mobileLayout.matches ? '-rows' : '-columns');
+  const equal = () => Array(count).fill(1 / count);
+  function readShares() {
+    try {
+      const values = JSON.parse(localStorage.getItem(key()));
+      if (Array.isArray(values) && values.length === count && values.every(v => Number.isFinite(v) && v >= .1)) {
+        const sum = values.reduce((a, b) => a + b, 0);
+        if (Math.abs(sum - 1) < .01) return values.map(v => v / sum);
+      }
+    } catch {}
+    return equal();
+  }
+  let shares = readShares();
+  function apply(next, persist = false) {
+    shares = next;
+    container.style.setProperty('--split-tracks', shares.map(v => 'minmax(0,' + (v * 100) + 'fr)').join(' 10px '));
+    for (const [index, grip] of grips.entries()) {
+      grip.setAttribute('aria-orientation', mobileLayout.matches ? 'horizontal' : 'vertical');
+      grip.setAttribute('aria-valuenow', String(Math.round(shares[index] * 100)));
+    }
+    if (persist) try { localStorage.setItem(key(), JSON.stringify(shares)); } catch {}
+  }
+  function gripAt(index) {
+    const grip = element('div', 'split-resize');
+    grip.tabIndex = 0;
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-label', 'Redimensionar painel ' + (index + 1) + ' e ' + (index + 2));
+    grip.setAttribute('aria-valuemin', '0');
+    grip.setAttribute('aria-valuemax', '100');
+    grip.title = 'Arraste para redimensionar; dê dois cliques para igualar';
+    let drag = null;
+    grip.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      grip.focus({ preventScroll: true });
+      const vertical = mobileLayout.matches;
+      const rect = container.getBoundingClientRect();
+      drag = { id: event.pointerId, vertical, start: vertical ? event.clientY : event.clientX,
+        size: Math.max(1, (vertical ? rect.height : rect.width) - 10 * (count - 1)), shares: [...shares] };
+      grip.setPointerCapture(event.pointerId);
+      grip.classList.add('dragging');
+    });
+    grip.addEventListener('pointermove', event => {
+      if (drag?.id !== event.pointerId) return;
+      const pos = drag.vertical ? event.clientY : event.clientX;
+      apply(resizedSplitShares(drag.shares, index, (pos - drag.start) / drag.size));
+    });
+    const finish = event => {
+      if (drag?.id !== event.pointerId) return;
+      drag = null;
+      grip.classList.remove('dragging');
+      if (grip.hasPointerCapture(event.pointerId)) grip.releasePointerCapture(event.pointerId);
+      apply(shares, true);
+    };
+    grip.addEventListener('pointerup', finish);
+    grip.addEventListener('pointercancel', finish);
+    grip.addEventListener('lostpointercapture', finish);
+    grip.addEventListener('dblclick', () => apply(equal(), true));
+    grip.addEventListener('keydown', event => {
+      const before = mobileLayout.matches ? 'ArrowUp' : 'ArrowLeft';
+      const after = mobileLayout.matches ? 'ArrowDown' : 'ArrowRight';
+      const delta = ({ [before]: -.025, [after]: .025, Home: -1, End: 1 })[event.key];
+      if (delta === undefined) return;
+      event.preventDefault();
+      apply(resizedSplitShares(shares, index, delta), true);
+    });
+    grips.push(grip);
+    return grip;
+  }
+  const nodes = [];
+  for (const [index, panel] of panels.entries()) {
+    if (index) nodes.push(gripAt(index - 1));
+    nodes.push(panel);
+  }
+  container.replaceChildren(...nodes);
+  container.style.setProperty('--panels', count);
+  apply(shares);
+  // Replace the previous orientation callback on every mount.
+  if (container.refreshSplitLayout) mobileLayout.removeEventListener('change', container.refreshSplitLayout);
+  container.refreshSplitLayout = () => apply(readShares());
+  mobileLayout.addEventListener('change', container.refreshSplitLayout);
+}
+
 function splitPanel(song) {
   const panel = element('section', 'split-panel');
   panel.dataset.song = song.id;
@@ -820,6 +922,31 @@ function splitPanel(song) {
   chart.tabIndex = 0;
   chart.setAttribute('aria-label', 'Acordes e letra de ' + song.title);
   controls.prepend(splitFontControls(song, chart));
+  if (state.display.scroll) {
+    const scrollControls = element('div', 'split-scroll-controls');
+    const factor = element('select', 'scroll-factor');
+    factor.setAttribute('aria-label', 'Multiplicador da rolagem de ' + song.title);
+    fillScrollFactors(factor, songPractice(song).scrollFactor);
+    const bpm = element('span', 'scroll-bpm');
+    const updateBpm = () => { bpm.textContent = formatScrollBpm(songPractice(song)) + ' BPM'; };
+    factor.addEventListener('change', () => {
+      songPractice(song).scrollFactor = Number(factor.value);
+      updateBpm();
+      if (activeSong()?.id === song.id) updateScrollTempo();
+      saveLibrary();
+    });
+    const button = element('button', 'button reading-button split-scroll-button', 'Rolar');
+    button.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-label', 'Rolar ' + song.title);
+    button.addEventListener('click', () => toggleChartScroll(chart, () => songPractice(song), running => {
+      button.textContent = running ? 'Pausar' : 'Rolar';
+      button.setAttribute('aria-pressed', String(running));
+      button.setAttribute('aria-label', (running ? 'Pausar ' : 'Rolar ') + song.title);
+    }));
+    updateBpm();
+    scrollControls.append(factor, bpm, button);
+    header.append(scrollControls);
+  }
   panel.append(header, chart);
   renderSongChart(chart, song);
   picker.addEventListener('change', () => {
@@ -835,8 +962,8 @@ function splitPanel(song) {
       return;
     }
     splitIds = remaining;
-    panel.remove();
-    find('split-panels').style.setProperty('--panels', splitIds.length);
+    stopChartScroll(chart);
+    mountSplitPanels([...find('split-panels').querySelectorAll('.split-panel')].filter(node => node !== panel));
     find('change-split').focus();
   });
   return panel;
@@ -858,8 +985,7 @@ function openSplit(event) {
   applyDisplay();
   const songsById = new Map(state.songs.map(song => [song.id, song]));
   const panels = find('split-panels');
-  panels.replaceChildren(...ids.map(id => splitPanel(songsById.get(id))));
-  panels.style.setProperty('--panels', ids.length);
+  mountSplitPanels(ids.map(id => splitPanel(songsById.get(id))));
   shell.player.hidden = true;
   find('split-view').hidden = false;
   find('change-split').focus();
@@ -1428,11 +1554,9 @@ function finishDeletion() {
   }
 }
 
-let scrollRunning = false;
-let scrollFrame = 0;
-let scrollTime = 0;
-let scrollTarget = 0;
-let lastScrollY = 0;
+const chartScrolls = new Map();
+const scrollFactors = [[.25, '¼×'], [.5, '½×'], [1, '1×'], [2, '2×'], [4, '4×']];
+const scrollFactor = settings => scrollFactors.some(([value]) => value === settings?.scrollFactor) ? settings.scrollFactor : 1;
 
 function setRunning(button, label, running, offText, onText) {
   button.setAttribute('aria-pressed', String(running));
@@ -1440,69 +1564,72 @@ function setRunning(button, label, running, offText, onText) {
   label.textContent = running ? onText : offText;
 }
 
-function updateScrollButtons() {
-  setRunning(find('reader-scroll'), find('reader-scroll-label'), scrollRunning, 'Rolar', 'Pausar');
-  setRunning(find('toggle-scroll'), find('scroll-label'), scrollRunning, 'Iniciar rolagem', 'Pausar rolagem');
+function fillScrollFactors(select, value) {
+  select.replaceChildren(...scrollFactors.map(([factor, label]) => new Option(label, String(factor))));
+  select.value = String(scrollFactor({ scrollFactor: value }));
 }
-
+function formatScrollBpm(settings) {
+  return Number((settings.bpm * scrollFactor(settings)).toFixed(2)).toLocaleString('pt-BR');
+}
+function updateScrollTempo() {
+  const settings = practice();
+  find('scroll-factor').value = String(scrollFactor(settings));
+  find('scroll-bpm').textContent = formatScrollBpm(settings) + ' BPM';
+  find('reader-scroll').title = 'Rolagem em ' + formatScrollBpm(settings) + ' BPM';
+}
 function updateSpeed() {
   shell.speed.value = state.speed;
   find('speed-value').value = state.speed + ' / 8';
   shell.speed.setAttribute('aria-valuetext', state.speed + ' de 8');
 }
-
-function chartEnd() {
-  const page = document.scrollingElement;
-  const end = window.scrollY + shell.chart.getBoundingClientRect().bottom + 12 - window.innerHeight;
-  return Math.min(page.scrollHeight - page.clientHeight, end);
+function scrollPixelsPerSecond(settings, speed, lineHeight) {
+  return settings.bpm * scrollFactor(settings) / 60 * lineHeight * speed / 6;
 }
-
-function stepScroll(time) {
-  if (!scrollRunning) return;
-  const elapsed = scrollTime ? Math.min(time - scrollTime, 80) : 0;
-  scrollTime = time;
-  if (Math.abs(window.scrollY - lastScrollY) >= 2) scrollTarget = window.scrollY;
-  const end = chartEnd();
-  if (window.scrollY >= end - 1) {
-    stopScroll();
-    return;
-  }
-  scrollTarget = Math.min(end, scrollTarget + elapsed * (4 + state.speed * 6) / 1000);
-  window.scrollTo(window.scrollX, scrollTarget);
-  lastScrollY = window.scrollY;
-  scrollFrame = requestAnimationFrame(stepScroll);
+function chartEnd(chart) {
+  return Math.max(0, chart.scrollHeight - chart.clientHeight);
 }
-
+function stepChartScroll(chart, job, time) {
+  if (chartScrolls.get(chart) !== job) return;
+  if (!chart.isConnected || chart.clientHeight < 1) return stopChartScroll(chart);
+  const elapsed = job.time === null ? 0 : Math.min(time - job.time, 80);
+  job.time = time;
+  if (Math.abs(chart.scrollTop - job.last) >= 2) job.target = chart.scrollTop;
+  const end = chartEnd(chart);
+  if (chart.scrollTop >= end - 1) return stopChartScroll(chart);
+  const lineHeight = parseFloat(getComputedStyle(chart).lineHeight) || 25;
+  job.target = Math.min(end, job.target + elapsed * scrollPixelsPerSecond(job.settings(), state.speed, lineHeight) / 1000);
+  chart.scrollTop = job.target;
+  job.last = chart.scrollTop;
+  job.frame = requestAnimationFrame(next => stepChartScroll(chart, job, next));
+}
+function stopChartScroll(chart) {
+  const job = chartScrolls.get(chart);
+  if (!job) return;
+  chartScrolls.delete(chart);
+  cancelAnimationFrame(job.frame);
+  job.update(false);
+}
 function stopScroll() {
-  if (!scrollRunning) return;
-  scrollRunning = false;
-  document.body.classList.remove('is-scrolling');
-  cancelAnimationFrame(scrollFrame);
-  updateScrollButtons();
+  for (const chart of [...chartScrolls.keys()]) stopChartScroll(chart);
 }
-
-function toggleScroll(fromTools) {
-  if (!activeSong()) return;
-  if (scrollRunning) {
-    stopScroll();
-    return;
-  }
-  if (fromTools && shell.chart.getBoundingClientRect().bottom <= window.innerHeight) {
-    const paperTop = window.scrollY + document.querySelector('.paper').getBoundingClientRect().top;
-    const barHeight = document.querySelector('.topbar').offsetHeight;
-    const start = Math.max(0, Math.min(paperTop - barHeight - 8, chartEnd() - 24));
-    window.scrollTo(0, start);
-  }
-  if (window.scrollY >= chartEnd() - 1) {
+function toggleChartScroll(chart, settings, update) {
+  if (chartScrolls.has(chart)) return stopChartScroll(chart);
+  if (chart.scrollTop >= chartEnd(chart) - 1) {
     notify('Você chegou ao fim da cifra.');
     return;
   }
-  lastScrollY = scrollTarget = window.scrollY;
-  scrollTime = 0;
-  scrollRunning = true;
-  document.body.classList.add('is-scrolling');
-  updateScrollButtons();
-  scrollFrame = requestAnimationFrame(stepScroll);
+  const job = { time: null, target: chart.scrollTop, last: chart.scrollTop, settings, update, frame: 0 };
+  chartScrolls.set(chart, job);
+  update(true);
+  job.frame = requestAnimationFrame(time => stepChartScroll(chart, job, time));
+}
+function toggleScroll() {
+  if (!stage || !activeSong() || splitIds.length) return;
+  toggleChartScroll(shell.chart, practice, running => {
+    document.body.classList.toggle('is-scrolling', running);
+    setRunning(find('reader-scroll'), find('reader-scroll-label'), running, 'Rolar', 'Pausar');
+    setRunning(find('toggle-scroll'), find('scroll-label'), running, 'Iniciar rolagem', 'Pausar rolagem');
+  });
 }
 
 let audio;
@@ -1522,6 +1649,7 @@ function refreshTempo() {
   find('song-tempo').textContent = bpm + ' BPM';
   find('slower-tempo').disabled = bpm <= 30;
   find('faster-tempo').disabled = bpm >= 300;
+  updateScrollTempo();
 }
 
 function changeTempo(value, fromTap = false) {
@@ -1651,7 +1779,8 @@ function applyDisplay() {
   find('mobile-tools').hidden = !stageTools || (!showMetronome && !showScrollPanel);
   find('video-card').hidden = !showVideo;
   if (!showVideo) stopVideo();
-  if (!showScrollPanel) stopScroll();
+  if (!showScrollPanel) stopChartScroll(shell.chart);
+  if (!scroll || !stage) stopScroll();
   if (!showMetronome) stopMetronome();
   const inlineTools = !mobileLayout.matches;
   find('practice-side').hidden = !showVideo && (!inlineTools || (!showMetronome && !showScrollPanel));
@@ -1956,7 +2085,7 @@ function toggleDegrees() {
   saveLibrary();
   renderChart();
   const songsById = new Map(state.songs.map(song => [song.id, song]));
-  for (const panel of find('split-panels').children) {
+  for (const panel of find('split-panels').querySelectorAll('.split-panel')) {
     renderSongChart(panel.querySelector('.split-chart'), songsById.get(panel.dataset.song));
   }
 }
@@ -1986,10 +2115,17 @@ find('folder-songs').addEventListener('change', event => {
 });
 find('smaller-text').addEventListener('click', () => changeFont(-2));
 find('larger-text').addEventListener('click', () => changeFont(2));
-find('reader-scroll').addEventListener('click', () => toggleScroll(false));
+fillScrollFactors(find('scroll-factor'), 1);
+find('scroll-factor').addEventListener('change', () => {
+  if (!activeSong()) return;
+  practice().scrollFactor = Number(find('scroll-factor').value);
+  updateScrollTempo();
+  saveLibrary();
+});
+find('reader-scroll').addEventListener('click', toggleScroll);
 find('toggle-scroll').addEventListener('click', () => {
   if (find('tools-dialog').open) find('tools-dialog').close();
-  toggleScroll(true);
+  toggleScroll();
 });
 shell.speed.addEventListener('input', () => {
   state.speed = Number(shell.speed.value);

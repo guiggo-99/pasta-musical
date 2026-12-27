@@ -504,3 +504,40 @@ body:not(.is-library-home) .practice-side:has(.video-slot:not([hidden])) .video-
 .stage-plan-tools { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
 #stage-jump { flex: 1 1 140px; max-width: 300px; min-width:0; }
 .is-stage #save-now, .is-stage #google-menu { flex:none; }
+
+/* Palco: a área de leitura rola de forma independente da janela. */
+body.is-stage:not(.is-split):not(.google-locked) { height: 100dvh; display:flex; flex-direction:column; overflow:hidden; }
+.is-stage:not(.is-split) .topbar { flex:0 0 auto; position:relative; top:auto; }
+.is-stage:not(.is-split) .layout { flex:1; min-height:0; }
+.is-stage:not(.is-split) .workspace { height:100%; min-height:0; padding-bottom:12px; display:flex; flex-direction:column; }
+.is-stage:not(.is-split) #player { display:flex; flex-direction:column; flex:1; min-height:0; }
+.is-stage:not(.is-split) .playlist-reader-nav { flex:none; position:relative; top:auto; }
+.is-stage:not(.is-split) .practice-grid { flex:1; min-height:0; align-items:stretch; }
+.is-stage:not(.is-split) #song-paper { display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+.is-stage:not(.is-split) #song-paper > :not(#chart) { flex:none; }
+.is-stage:not(.is-split) .practice-toolbar { position:relative; top:auto !important; }
+.is-stage:not(.is-split) #chart { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.is-stage:not(.is-split) .practice-side { position:static; align-content:start; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.scroll-tempo-row { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:12px; font-size:.84rem; color:var(--muted); }
+.scroll-factor { min-height:29px; width:68px; padding:3px 22px 3px 8px; border:1px solid var(--rule); border-radius:6px; color:var(--accent); }
+.scroll-bpm { font-size:.78rem; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.split-scroll-controls { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
+.split-scroll-button { min-height:28px; font-size:.78rem; padding-inline:6px; }
+/* As duas divisórias ajustam pares vizinhos sem mexer no conteúdo. */
+.is-split { overflow:hidden; }
+.split-panels { gap:0; grid-template-columns:var(--split-tracks, repeat(var(--panels,2),minmax(0,1fr))); }
+.split-resize { min-width:0; min-height:0; cursor:col-resize; touch-action:none; display:grid; place-items:center; outline:none; user-select:none; }
+.split-resize::after { content:''; width:3px; height:36px; border-radius:3px; background:#666; }
+.split-resize:hover::after, .split-resize:focus-visible::after, .split-resize.dragging::after { background:var(--accent); }
+.split-panel-header { flex:none; }
+@media (min-width:681px) and (max-width:805px) {
+  .is-stage:not(.is-split):not(.without-tools) .practice-grid { grid-template-columns:minmax(0,1fr) 225px; }
+  .is-stage:not(.is-split) .tools { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:680px) {
+  .split-panels { grid-template-columns:minmax(0,1fr); grid-template-rows:var(--split-tracks,repeat(var(--panels,2),minmax(0,1fr))); }
+  .split-resize { cursor:row-resize; }
+  .split-resize::after { width:36px; height:3px; }
+  .is-stage:not(.is-split) .practice-grid:has(.practice-side:not([hidden])) { grid-template-rows:minmax(0,1fr) minmax(0,25%); }
+  .is-stage:not(.is-split) .practice-side { order:initial !important; }
+}

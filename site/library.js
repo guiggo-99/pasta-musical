@@ -127,6 +127,7 @@ const Library = (() => {
       practice[song.id] = {
         offset: bounded(settings.offset, -11, 11, 0),
         ...(Number.isInteger(settings.splitFont) ? { splitFont: bounded(settings.splitFont, 12, 36, 16) } : {}),
+        ...([.25, .5, 1, 2, 4].includes(settings.scrollFactor) ? { scrollFactor: settings.scrollFactor } : {}),
         bpm: bounded(settings.bpm, 30, 300, song.bpm),
         meter: [2, 3, 4, 6].includes(settings.meter) ? settings.meter : 4
       };

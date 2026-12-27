@@ -9,12 +9,12 @@
   <title>Pasta Musical</title>
   <link rel="icon" type="image/png" href="./assets/mark.png">
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=stage-1">
+  <link rel="stylesheet" href="./style.css?v=stage-resize-2">
   <script defer src="./music.js?v=chords-2"></script>
-  <script defer src="./library.js?v=stage-1"></script>
+  <script defer src="./library.js?v=stage-resize-2"></script>
   <script defer src="./google-config.js"></script>
   <script defer src="./drive.js?v=save-1"></script>
-  <script defer src="./app.js?v=stage-1"></script>
+  <script defer src="./app.js?v=stage-resize-2"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -175,7 +175,9 @@
             </section>
             <section class="tool-card scroll-card" aria-labelledby="scroll-title">
               <h2 id="scroll-title"><span class="tool-icon" data-icon="scroll"></span>Rolagem automática</h2>
-              <label class="speed-label" for="speed">Velocidade <output id="speed-value">3 / 8</output></label>
+              <label class="scroll-tempo-row" for="scroll-factor"><span>Tempo da rolagem</span><select id="scroll-factor" class="scroll-factor" aria-label="Multiplicador do BPM da rolagem"><option value="1">1×</option></select></label>
+              <p class="field-help">Sincronizado ao metrônomo: <strong id="scroll-bpm">84 BPM</strong></p>
+              <label class="speed-label" for="speed">Ajuste fino <output id="speed-value">3 / 8</output></label>
               <input type="range" id="speed" min="1" max="8" value="3">
               <p class="field-help" id="scroll-overview-tip" hidden>Abra uma cifra para iniciar a rolagem.</p>
               <button type="button" class="button button-outline" id="toggle-scroll" aria-pressed="false"><span data-icon="play"></span><span id="scroll-label">Iniciar rolagem</span></button>
