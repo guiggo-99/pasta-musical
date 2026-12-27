@@ -492,3 +492,15 @@ body:not(.is-library-home) .practice-side:has(.video-slot:not([hidden])) .video-
 #quick-playlist-empty { color: var(--muted); }
 .overview-track + .overview-track { border-top: 1px solid var(--rule); }
 .is-stage #quick-playlist-reader { display: none; }
+
+/* Biblioteca principal e preparação da apresentação. */
+.stage-menu-button { width: 100%; margin-top: 8px; margin-bottom: 8px; justify-content: center; }
+.stage-plan-choices { margin-block: 12px; }
+#stage-plan-choices { max-height: min(35vh, 240px); overflow-y: auto; display: grid; gap: 6px; }
+#stage-plan-choices label, .stage-plan-tools label { display:flex; flex-direction:row; align-items:center; gap:8px; }
+.stage-plan-order { list-style:none; padding:0; margin:8px 0; max-height:min(35vh, 240px); overflow-y:auto; }
+.stage-order-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; gap:3px; align-items:center; padding:4px 0; }
+.stage-order-row span { overflow-wrap:anywhere; }
+.stage-plan-tools { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
+#stage-jump { flex: 1 1 140px; max-width: 300px; min-width:0; }
+.is-stage #save-now, .is-stage #google-menu { flex:none; }

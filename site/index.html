@@ -9,12 +9,12 @@
   <title>Pasta Musical</title>
   <link rel="icon" type="image/png" href="./assets/mark.png">
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=quick-1">
+  <link rel="stylesheet" href="./style.css?v=stage-1">
   <script defer src="./music.js?v=chords-2"></script>
-  <script defer src="./library.js?v=save-1"></script>
+  <script defer src="./library.js?v=stage-1"></script>
   <script defer src="./google-config.js"></script>
   <script defer src="./drive.js?v=save-1"></script>
-  <script defer src="./app.js?v=quick-1"></script>
+  <script defer src="./app.js?v=stage-1"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -33,6 +33,8 @@
       <img class="brand-mark" src="./assets/mark.png" alt="" width="42" height="42"><span>Pasta<span class="brand-accent"> Musical</span></span>
     </button>
     <div class="header-actions">
+      <button type="button" class="button button-outline" id="stage-plan-edit" aria-label="Editar repertório do palco" title="Editar repertório do palco" hidden><span data-icon="edit"></span><span class="header-label">Repertório</span></button>
+      <button type="button" class="button stage-button" id="toggle-stage" hidden aria-pressed="false"><span data-icon="collapse"></span><span id="stage-label">Sair do palco</span></button>
       <button class="button button-quiet settings-button" id="open-display" type="button" aria-label="Configurar tela" title="Configurar tela"><span data-icon="layout"></span><span class="header-label">Tela do palco</span></button>
       <button class="icon-button mobile-tools" id="mobile-tools" type="button" aria-label="Ferramentas de ensaio" aria-controls="tools-dialog" aria-haspopup="dialog" data-icon="metronome"></button>
       <button class="button button-primary" id="new-song" type="button" aria-label="Nova cifra"><span data-icon="plus"></span><span class="header-label">Nova cifra</span></button>
@@ -61,7 +63,7 @@
         </header>
         <div class="library-scope-content" id="library-scope-content" hidden>
           <nav id="library-nav" class="library-nav" aria-labelledby="library-scope-title"></nav>
-          <section class="library-section" aria-labelledby="library-playlists-title">
+          <section class="library-section" id="library-playlists-section" aria-labelledby="library-playlists-title">
             <div class="section-heading"><h4 class="eyebrow" id="library-playlists-title">Playlists</h4><button class="icon-button small" id="new-folder" type="button" aria-label="Nova playlist" title="Nova playlist" data-icon="plus"></button></div>
             <div id="folders" class="library-nav"></div>
           </section>
@@ -71,6 +73,7 @@
           </section>
         </div>
       </section>
+      <button class="button button-outline stage-menu-button" id="menu-stage" type="button"><span data-icon="play"></span>Modo palco</button>
       <button type="button" class="data-button" id="open-data" hidden>
         <span class="data-icon" data-icon="cloud"></span><span><strong>Dados da biblioteca</strong><small id="sync-status">Conectando…</small></span>
       </button>
@@ -106,6 +109,7 @@
 
         <nav id="playlist-nav" class="playlist-reader-nav" aria-label="Sequência da playlist" hidden>
           <span id="playlist-position"></span>
+          <select id="stage-jump" aria-label="Ir diretamente para uma cifra" hidden></select>
           <button id="playlist-prev" class="button button-outline" type="button">Anterior</button>
           <button id="playlist-next" class="button button-outline" type="button">Próxima</button>
         </nav>
@@ -118,7 +122,6 @@
             <div class="paper-heading">
               <h2 id="sheet-title" tabindex="-1"><span data-icon="file"></span><span id="sheet-label">Cifra</span></h2>
               <div class="paper-actions" id="sheet-actions">
-                <button type="button" class="button stage-button" id="toggle-stage" aria-pressed="false"><span data-icon="expand"></span><span id="stage-label">Modo palco</span></button>
                 <button type="button" class="button button-quiet" id="open-split"><span data-icon="columns"></span>Dividir tela</button>
                 <button type="button" class="button button-quiet" id="quick-playlist-reader"><span data-icon="plus"></span>Playlist</button>
                 <button type="button" class="button button-quiet" id="edit-song"><span data-icon="edit"></span>Editar cifra</button>
@@ -205,6 +208,17 @@
     </main>
   </div>
 
+  <dialog id="stage-plan-dialog" aria-labelledby="stage-plan-title">
+    <form id="stage-plan-form">
+      <div class="dialog-heading"><h2 id="stage-plan-title">Preparar modo palco</h2><button class="icon-button" type="button" data-close="stage-plan-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <label>Repertório<select id="stage-plan-source"></select></label>
+      <label>Buscar cifras<input type="search" id="stage-plan-search" placeholder="Nome da cifra"></label>
+      <fieldset class="stage-plan-choices"><legend>Escolher cifras</legend><div id="stage-plan-choices"></div></fieldset>
+      <fieldset><legend>Sequência de apresentação</legend><ol id="stage-plan-order" class="stage-plan-order"></ol><p class="field-help" id="stage-plan-empty">Escolha uma playlist ou adicione cifras para começar.</p></fieldset>
+      <fieldset class="stage-plan-tools"><legend>Ferramentas do palco</legend><label><input type="checkbox" id="stage-plan-metro"> Metrônomo</label><label><input type="checkbox" id="stage-plan-scroll"> Rolagem automática</label><label><input type="checkbox" id="stage-plan-video"> YouTube</label></fieldset>
+      <div class="dialog-actions"><button type="button" class="button button-quiet" data-close="stage-plan-dialog">Cancelar</button><button type="submit" class="button button-primary" id="stage-plan-start">Iniciar palco</button></div>
+    </form>
+  </dialog>
   <dialog id="display-dialog" aria-labelledby="display-title">
     <div class="dialog-content">
       <div class="dialog-heading"><h2 id="display-title">Tela do palco</h2><button class="icon-button" type="button" data-close="display-dialog" aria-label="Fechar" data-icon="close"></button></div>
@@ -344,7 +358,7 @@
     <form id="folder-form">
       <div class="dialog-heading"><h2 id="folder-form-title">Nova playlist</h2><button class="icon-button" type="button" data-close="folder-dialog" aria-label="Fechar" data-icon="close"></button></div>
       <label>Nome da playlist<input name="name" maxlength="80" required placeholder="Ex. Ensaio de sábado"></label>
-      <label class="chart-label">Biblioteca<select id="playlist-library"></select></label>
+      <label class="chart-label">Biblioteca<select id="playlist-library" required></select></label>
       <fieldset id="folder-order-block" hidden>
         <legend>Ordem da apresentação</legend>
         <ol id="folder-order" class="folder-order"></ol>

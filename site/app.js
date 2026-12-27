@@ -46,6 +46,7 @@ const allLibraries = '*';
 let libraryScope = allLibraries;
 let readingId = null;
 let stage = false;
+let stageDraft = [];
 let collection = 'all';
 let editingSong = null;
 let editingFolder = null;
@@ -221,7 +222,7 @@ function librarySongs(scope = libraryScope) {
 }
 
 function libraryPlaylists(scope = libraryScope) {
-  return scope === allLibraries ? state.folders : state.folders.filter(folder => folder.libraryId === scope);
+  return scope === allLibraries ? [] : state.folders.filter(folder => folder.libraryId === scope);
 }
 
 function activeSong() {
@@ -235,8 +236,13 @@ function setReadingSong(id) {
   if (song && libraryName(song.libraryId)) state.activeLibraryId = song.libraryId;
 }
 
+function stageSongs() {
+  const byId = new Map(state.songs.map(song => [song.id, song]));
+  return (state.stagePlan?.songIds ?? []).map(id => byId.get(id)).filter(Boolean);
+}
+
 function availableSplitSongs() {
-  const songs = librarySongs(libraryScope || allLibraries);
+  const songs = stage ? stageSongs() : librarySongs(libraryScope || allLibraries);
   const song = activeSong();
   return song && !songs.includes(song) ? [song, ...songs] : songs;
 }
@@ -270,7 +276,7 @@ function inCollection() {
   if (collection === 'all') return songs;
   if (collection === 'favorites') return songs.filter(song => song.favorite);
   const folder = libraryPlaylists().find(item => item.id === collection);
-  const songsById = new Map(songs.map(song => [song.id, song]));
+  const songsById = new Map(state.songs.map(song => [song.id, song]));
   return (folder?.songIds ?? []).map(id => songsById.get(id)).filter(Boolean);
 }
 
@@ -303,9 +309,10 @@ function renderLibrary() {
   const nav = find('library-nav');
   const songs = librarySongs();
   const folders = libraryPlaylists();
+  find('library-playlists-section').hidden = libraryScope === allLibraries;
   nav.replaceChildren(
     navButton({ id: 'all', label: 'Todas as cifras', symbol: 'library', count: songs.length }),
-    navButton({ id: 'favorites', label: 'Favoritas', symbol: 'heart', count: songs.filter(song => song.favorite).length })
+    ...(libraryScope === allLibraries ? [] : [navButton({ id: 'favorites', label: 'Favoritas', symbol: 'heart', count: songs.filter(song => song.favorite).length })])
   );
   shell.folders.replaceChildren(...folders.map(folder =>
     navButton({
@@ -686,8 +693,14 @@ function changeKey(delta) {
 function updatePlaylistNav() {
   const nav = find('playlist-nav');
   const inPlaylist = libraryPlaylists().some(folder => folder.id === collection);
-  const songs = inPlaylist ? inCollection() : [];
+  const songs = stage ? stageSongs() : (inPlaylist ? inCollection() : []);
   const index = songs.findIndex(song => song.id === readingId);
+  const jump = find('stage-jump');
+  jump.hidden = !stage;
+  if (stage) {
+    jump.replaceChildren(...songs.map((song, idx) => new Option((idx + 1) + '. ' + song.title, song.id)));
+    jump.value = readingId ?? '';
+  }
   nav.hidden = index === -1;
   if (index === -1) return;
   find('playlist-position').textContent = (index + 1) + ' de ' + songs.length;
@@ -696,7 +709,7 @@ function updatePlaylistNav() {
 }
 
 function navigatePlaylist(delta) {
-  const songs = inCollection();
+  const songs = stage ? stageSongs() : inCollection();
   const index = songs.findIndex(song => song.id === readingId);
   const song = songs[index + delta];
   if (!song || index === -1) return;
@@ -721,7 +734,7 @@ function leaveSplit() {
 function renderSplitChoices() {
   const query = searchable(find('split-search').value.trim());
   const collectionSongs = inCollection();
-  const candidates = [...new Set([...collectionSongs, ...availableSplitSongs()])];
+  const candidates = stage ? availableSplitSongs() : [...new Set([...collectionSongs, ...availableSplitSongs()])];
   const visible = candidates.filter(song => searchable(song.title + ' ' + song.artist).includes(query));
   fillChecks(find('split-choices'), visible.map(({ id, title, libraryId }) => ({ id, text: libraryName(libraryScope) === '' ? title + ' · ' + songLibraryName(libraryId) : title })), splitDraft, 'split');
   if (!visible.length) find('split-choices').append(element('p', 'field-help', 'Nenhuma cifra encontrada.'));
@@ -886,7 +899,7 @@ function prepareOwnerPicker(picker, owner) {
 }
 
 function songEligibleFolders(libraryId) {
-  return state.folders.filter(folder => folder.libraryId === null || folder.libraryId === libraryId);
+  return state.folders;
 }
 
 function renderSongMembership(members = []) {
@@ -896,7 +909,7 @@ function renderSongMembership(members = []) {
 }
 
 function renderPlaylistMembers(members = []) {
-  const songs = librarySongs(find('playlist-library').value || allLibraries);
+  const songs = state.songs;
   find('folder-membership').hidden = !songs.length;
   const validIds = new Set(songs.map(song => song.id));
   folderOrder = members.filter(id => validIds.has(id));
@@ -947,8 +960,9 @@ function openFolder(folder, initialSongId = null) {
   find('delete-folder').hidden = !folder;
   shell.folderForm.elements.name.value = folder?.name ?? '';
   const picker = find('playlist-library');
-  picker.replaceChildren(new Option('Sem biblioteca', ''), ...state.libraries.map(library => new Option(library.name, library.id)));
-  picker.value = folder?.libraryId ?? '';
+  const choices = state.libraries.filter(library => library.id !== 'principal');
+  picker.replaceChildren(new Option('Selecione uma biblioteca', ''), ...choices.map(library => new Option(library.name, library.id)));
+  picker.value = folder?.libraryId ?? (libraryScope !== allLibraries ? libraryScope : '');
   picker.disabled = false;
   picker.closest('label').hidden = false;
   renderPlaylistMembers(folder?.songIds ?? (initialSongId ? [initialSongId] : []));
@@ -1343,7 +1357,7 @@ function saveSong(event) {
   state.songs = current ? state.songs.map(item => item.id === id ? song : item) : [song, ...state.songs];
   const members = data.getAll('folders');
   for (const folder of state.folders) {
-    const belongs = (folder.libraryId === null || folder.libraryId === song.libraryId) && members.includes(folder.id);
+    const belongs = members.includes(folder.id);
     if (belongs && !folder.songIds.includes(id)) folder.songIds.push(id);
     if (!belongs) folder.songIds = folder.songIds.filter(songId => songId !== id);
   }
@@ -1366,13 +1380,14 @@ function saveFolder(event) {
   event.preventDefault();
   if (!validateTrimmed([shell.folderForm.elements.name])) return;
   const data = new FormData(shell.folderForm);
-  const libraryId = find('playlist-library').value || null;
-  const allowed = new Set(librarySongs(libraryId ?? allLibraries).map(song => song.id));
+  const libraryId = find('playlist-library').value;
+  if (!libraryId || libraryId === 'principal' || !libraryName(libraryId)) { notify('Escolha a biblioteca da playlist.'); return; }
+  const allowed = new Set(state.songs.map(song => song.id));
   const folder = { id: editingFolder ?? newId(), libraryId, name: data.get('name').trim(), songIds: folderOrder.filter(id => allowed.has(id)) };
   state.folders = editingFolder ? state.folders.map(item => item.id === folder.id ? folder : item) : [...state.folders, folder];
   shell.folderDialog.close();
   shell.search.value = '';
-  if (libraryScope !== allLibraries && libraryScope !== libraryId) libraryScope = allLibraries;
+  libraryScope = libraryId;
   selectCollection(folder.id);
   saveLibrary();
   notify('Playlist salva.');
@@ -1643,21 +1658,101 @@ function applyDisplay() {
   document.body.classList.toggle('without-tools', !showMetronome && !showScrollPanel && !showVideo);
 }
 
+function renderStagePlanner() {
+  const query = searchable(find('stage-plan-search').value.trim());
+  const visible = state.songs.filter(song => searchable(song.title + ' ' + song.artist).includes(query));
+  fillChecks(find('stage-plan-choices'), visible.map(song => ({ id: song.id, text: song.title + ' · ' + songLibraryName(song.libraryId) })), stageDraft, 'stage-song');
+  if (!visible.length) find('stage-plan-choices').append(element('p', 'field-help', 'Nenhuma cifra encontrada.'));
+  const byId = new Map(state.songs.map(song => [song.id, song]));
+  stageDraft = stageDraft.filter(id => byId.has(id));
+  const order = find('stage-plan-order');
+  order.replaceChildren(...stageDraft.map((id, index) => {
+    const item = element('li');
+    const row = element('div', 'stage-order-row');
+    const title = byId.get(id).title;
+    row.append(element('span', '', (index + 1) + '. ' + title));
+    for (const [delta, symbol, label] of orderDirections) {
+      const button = element('button', 'icon-button small');
+      const target = index + delta;
+      setIcon(button, symbol);
+      button.title = label + ' ' + title;
+      button.setAttribute('aria-label', button.title);
+      button.disabled = target < 0 || target >= stageDraft.length;
+      button.addEventListener('click', () => {
+        [stageDraft[index], stageDraft[target]] = [stageDraft[target], stageDraft[index]];
+        find('stage-plan-source').value = '';
+        renderStagePlanner();
+      });
+      row.append(button);
+    }
+    const remove = element('button', 'icon-button small');
+    remove.title = 'Remover da sequência: ' + title;
+    remove.setAttribute('aria-label', remove.title);
+    setIcon(remove, 'close');
+    remove.addEventListener('click', () => {
+      stageDraft = stageDraft.filter(songId => songId !== id);
+      find('stage-plan-source').value = '';
+      renderStagePlanner();
+    });
+    row.append(remove);
+    item.append(row);
+    return item;
+  }));
+  find('stage-plan-empty').hidden = stageDraft.length > 0;
+  find('stage-plan-start').disabled = stageDraft.length === 0;
+}
+
+function openStagePlanner() {
+  stopScroll();
+  showLibrary(false);
+  const linkedPlaylist = state.folders.find(folder => folder.id === state.stagePlan?.playlistId);
+  stageDraft = [...(linkedPlaylist?.songIds ?? state.stagePlan?.songIds ?? [])];
+  const source = find('stage-plan-source');
+  source.replaceChildren(new Option('Sequência personalizada', ''), ...state.folders.map(folder => new Option(folder.name + ' · ' + songLibraryName(folder.libraryId), folder.id)));
+  source.value = state.stagePlan?.playlistId ?? '';
+  find('stage-plan-search').value = '';
+  find('stage-plan-metro').checked = state.display.metronome;
+  find('stage-plan-scroll').checked = state.display.scroll;
+  find('stage-plan-video').checked = state.display.video;
+  find('stage-plan-start').textContent = stage ? 'Aplicar repertório' : 'Iniciar palco';
+  renderStagePlanner();
+  find('stage-plan-dialog').showModal();
+}
+
+function applyStagePlan(event) {
+  event.preventDefault();
+  const valid = new Set(state.songs.map(song => song.id));
+  const songIds = [...new Set(stageDraft.filter(id => valid.has(id)))];
+  if (!songIds.length) return;
+  const target = stage && songIds.includes(readingId) ? readingId : songIds[0];
+  state.stagePlan = { songIds, playlistId: find('stage-plan-source').value || null };
+  state.display = { metronome: find('stage-plan-metro').checked, scroll: find('stage-plan-scroll').checked, video: find('stage-plan-video').checked };
+  leaveSplit();
+  stopPractice();
+  libraryScope = allLibraries;
+  collection = 'all';
+  setReadingSong(target);
+  find('stage-plan-dialog').close();
+  setStage(true);
+  saveLibrary();
+  renderLibrary();
+  renderPlayer();
+}
+
 function setStage(enabled) {
-  stage = enabled;
+  stage = Boolean(enabled && activeSong());
   showLibrary(false);
   document.body.classList.toggle('is-stage', stage);
-  const button = find('toggle-stage');
-  const focused = document.activeElement === button;
-  if (stage) document.querySelector('.header-actions').append(button);
-  else find('sheet-actions').prepend(button);
-  if (focused) button.focus({ preventScroll: true });
-  button.setAttribute('aria-pressed', String(stage));
-  setIcon(button.firstElementChild, stage ? 'collapse' : 'expand');
-  find('stage-label').textContent = stage ? 'Sair do palco' : 'Modo palco';
+  find('toggle-stage').hidden = !stage;
+  find('stage-plan-edit').hidden = !stage;
+  find('toggle-stage').setAttribute('aria-pressed', String(stage));
   find('sheet-label').textContent = stage ? activeSong().title : 'Cifra';
-  if (!stage) stopPractice();
+  if (!stage) {
+    stopPractice();
+    if (find('tools-dialog').open) find('tools-dialog').close();
+  }
   positionTools();
+  updatePlaylistNav();
   window.scrollTo(0, 0);
 }
 
@@ -1917,7 +2012,28 @@ find('tap').addEventListener('click', tapTempo);
 find('toggle-metro').addEventListener('click', toggleMetronome);
 
 find('open-display').addEventListener('click', () => { if (stage) find('display-dialog').showModal(); });
-find('toggle-stage').addEventListener('click', () => setStage(!stage));
+find('menu-stage').addEventListener('click', openStagePlanner);
+find('stage-plan-edit').addEventListener('click', openStagePlanner);
+find('toggle-stage').addEventListener('click', () => { setStage(false); renderLibrary(); renderPlayer(); });
+find('stage-plan-search').addEventListener('input', renderStagePlanner);
+find('stage-plan-source').addEventListener('change', event => {
+  const playlist = state.folders.find(folder => folder.id === event.target.value);
+  if (playlist) stageDraft = [...playlist.songIds];
+  renderStagePlanner();
+});
+find('stage-plan-choices').addEventListener('change', event => {
+  if (event.target.name !== 'stage-song') return;
+  const id = event.target.value;
+  if (event.target.checked && !stageDraft.includes(id)) stageDraft.push(id);
+  else if (!event.target.checked) stageDraft = stageDraft.filter(songId => songId !== id);
+  find('stage-plan-source').value = '';
+  renderStagePlanner();
+});
+find('stage-plan-form').addEventListener('submit', applyStagePlan);
+find('stage-jump').addEventListener('change', event => {
+  if (!stage || !stageSongs().some(song => song.id === event.target.value)) return;
+  openSingleSong(event.target.value);
+});
 for (const [id, name] of [['display-metro', 'metronome'], ['display-scroll', 'scroll'], ['display-video', 'video']]) {
   find(id).addEventListener('change', event => {
     state.display[name] = event.target.checked;

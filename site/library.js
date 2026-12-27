@@ -117,7 +117,7 @@ const Library = (() => {
       }
       folderIds.add(folder.id);
       const libraryId = folder.libraryId === null ? null : (libraries.has(folder.libraryId) ? folder.libraryId : defaultLibrary);
-      const songIds = [...new Set(folder.songIds.filter(id => songLibraries.has(id) && (libraryId === null || songLibraries.get(id) === libraryId)))];
+      const songIds = [...new Set(folder.songIds.filter(id => songLibraries.has(id)))];
       return { id: folder.id, libraryId, name: folder.name.slice(0, 80), songIds };
     });
     const practice = {};
@@ -133,6 +133,7 @@ const Library = (() => {
     }
     return {
       songs, folders, practice, libraries: [...libraries.values()], activeLibraryId,
+      stagePlan: { songIds: [...new Set((Array.isArray(data.stagePlan?.songIds) ? data.stagePlan.songIds : []).filter(id => songLibraries.has(id)))], playlistId: folders.some(folder => folder.id === data.stagePlan?.playlistId) ? data.stagePlan.playlistId : null },
       activeId: songLibraries.has(data.activeId) ? data.activeId
         : songs.find(song => song.libraryId === activeLibraryId)?.id ?? null,
       rehearsal: tempoSettings(data.rehearsal),
@@ -185,7 +186,7 @@ const Library = (() => {
       const existing = folders.get(folder.id);
       const libraryId = existing ? existing.libraryId : folder.libraryId;
       const additions = [...(existing?.songIds ?? []), ...folder.songIds];
-      const songIds = [...new Set(additions.filter(id => songs.has(id) && (libraryId === null || songs.get(id).libraryId === libraryId)))];
+      const songIds = [...new Set(additions.filter(id => songs.has(id)))];
       folders.set(folder.id, { ...(existing ?? folder), songIds });
     }
 
