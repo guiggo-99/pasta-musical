@@ -9,12 +9,12 @@
   <title>Pasta Musical</title>
   <link rel="icon" type="image/png" href="./assets/mark.png">
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=stage-wrap-theme-5">
+  <link rel="stylesheet" href="./style.css?v=library-context-editor-6">
   <script defer src="./music.js?v=chords-2"></script>
-  <script defer src="./library.js?v=stage-resize-2"></script>
+  <script defer src="./library.js?v=library-context-editor-6"></script>
   <script defer src="./google-config.js"></script>
   <script defer src="./drive.js?v=save-1"></script>
-  <script defer src="./app.js?v=stage-wrap-theme-5"></script>
+  <script defer src="./app.js?v=library-context-editor-6"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -56,7 +56,7 @@
         <header class="library-scope-header">
           <div class="library-picker">
             <span class="library-picker-icon" data-icon="folder"></span>
-            <h3 id="library-scope-title">Biblioteca principal</h3>
+            <h3 id="library-scope-title">Todas as cifras</h3>
             <span data-icon="chevron-down"></span>
             <select id="library-choice" aria-label="Escolher biblioteca"></select>
           </div>
@@ -84,7 +84,7 @@
 
     <main class="workspace" id="workspace">
       <div class="breadcrumb">
-        <span data-icon="library"></span><span id="active-library-name">Biblioteca principal</span><span data-icon="chevron-right"></span><strong id="collection-name">Todas as cifras</strong>
+        <span data-icon="library"></span><span id="active-library-name">Todas as cifras</span><span data-icon="chevron-right"></span><strong id="collection-name">Todas as cifras</strong>
         <button type="button" class="icon-button small folder-action" id="edit-folder" aria-label="Editar playlist" title="Editar playlist" data-icon="edit" hidden></button>
         <button type="button" class="button button-danger folder-action" id="delete-active-playlist" hidden>Excluir playlist</button>
       </div>
@@ -146,7 +146,7 @@
                   <button type="button" id="larger-text" aria-label="Aumentar tamanho da letra">A+</button>
                 </div>
               </div>
-              <button type="button" class="button reading-button degrees-button" id="toggle-degrees" aria-pressed="false" title="Mostrar graus dos acordes">Graus</button>
+              <select class="view-mode-picker" id="toggle-degrees" aria-label="Visualização da cifra" title="Visualização da cifra"><option value="chords">Cifra</option><option value="both">Cifra + graus</option><option value="degrees">Só graus</option></select>
               <button type="button" class="button reading-button" id="reader-scroll" aria-pressed="false"><span data-icon="play"></span><span id="reader-scroll-label">Rolar</span></button>
             </div>
             <p class="degrees-note" id="degrees-note" hidden>Os graus seguem a escala maior ou menor natural do tom. O número após a barra indica o grau do baixo.</p>
@@ -197,12 +197,13 @@
           </aside>
         </div>
       </div>
+      <section id="inline-song-editor" class="paper inline-song-editor" aria-label="Editar cifra" hidden></section>
       <section id="split-view" aria-labelledby="split-title" hidden>
         <div class="split-heading">
           <h1 id="split-title">Leitura dividida</h1>
           <div class="paper-actions">
             <button type="button" class="button button-outline theme-toggle" data-theme-toggle aria-label="Modo claro"><span class="theme-symbol" aria-hidden="true">☀</span><span class="theme-label">Modo claro</span></button>
-            <button type="button" class="button reading-button degrees-button" id="split-degrees" aria-pressed="false">Graus</button>
+            <select class="view-mode-picker" id="split-degrees" aria-label="Visualização das cifras"><option value="chords">Cifra</option><option value="both">Cifra + graus</option><option value="degrees">Só graus</option></select>
             <button type="button" class="button button-outline" id="reset-split">Igualar painéis</button>
             <button type="button" class="button button-outline" id="change-split">Escolher cifras</button>
             <button type="button" class="button button-outline" id="exit-split">Leitura única</button>
@@ -216,7 +217,7 @@
   <dialog id="stage-plan-dialog" aria-labelledby="stage-plan-title">
     <form id="stage-plan-form">
       <div class="dialog-heading"><h2 id="stage-plan-title">Preparar modo palco</h2><button class="icon-button" type="button" data-close="stage-plan-dialog" aria-label="Fechar" data-icon="close"></button></div>
-      <label>Repertório<select id="stage-plan-source"></select></label>
+      <label>Repertório<select id="stage-plan-source"></select></label><label>Biblioteca do palco<select id="stage-plan-library"></select></label>
       <label>Buscar cifras<input type="search" id="stage-plan-search" placeholder="Nome da cifra"></label>
       <fieldset class="stage-plan-choices"><legend>Escolher cifras</legend><div id="stage-plan-choices"></div></fieldset>
       <fieldset><legend>Sequência de apresentação</legend><ol id="stage-plan-order" class="stage-plan-order"></ol><p class="field-help" id="stage-plan-empty">Escolha uma playlist ou adicione cifras para começar.</p></fieldset>
@@ -289,6 +290,8 @@
         </div>
       </section>
       <div id="song-edit-fields">
+      <div class="editor-panes" id="editor-panes">
+      <div class="editor-form-pane">
       <div class="fields">
         <label>Título<input name="title" maxlength="120" required></label>
         <label>Artista <span class="optional">(opcional)</span><input name="artist" maxlength="120"></label>
@@ -296,7 +299,7 @@
         <label>Tom dos acordes no texto<select name="key" id="song-key" required><option value="">Selecionar tom</option></select></label>
         <label>Andamento (BPM)<input name="bpm" type="number" min="30" max="300" value="84" required></label>
       </div>
-      <label class="chart-label">Biblioteca<select id="song-library"></select></label>
+      <fieldset class="song-libraries-field"><legend>Bibliotecas (opcional)</legend><p class="field-help">A cifra pode ficar sem biblioteca ou pertencer a várias.</p><div id="song-library" class="song-library-choices"></div><p id="song-library-empty" class="field-help" hidden>Nenhuma biblioteca criada.</p></fieldset>
       <label class="chart-label">Link da fonte <span class="optional">(opcional)</span><input name="source" type="url" maxlength="2048" placeholder="https://www.cifraclub.com.br/…"></label>
       <p class="field-help">Guarde o endereço da fonte para consulta. Para importar o conteúdo, selecione um arquivo ou cole o texto abaixo.</p>
       <div class="data-actions">
@@ -309,20 +312,23 @@
         <textarea name="chart" rows="10" maxlength="120000" placeholder="G          D/F#&#10;A primeira linha da canção" required aria-describedby="chart-help"></textarea>
       </label>
       <p class="field-help" id="chart-help">Cole ou escreva a cifra com os acordes numa linha própria ou use colchetes em acordes junto à letra, como [Am] e [D/F#].</p>
-      <fieldset class="edit-transpose">
-        <legend>Transpor os acordes</legend>
+      <details id="edit-transpose" class="edit-transpose">
+        <summary>Transpor os acordes</summary>
         <div class="edit-transpose-row">
           <label>Tom de destino<select id="edit-target-key"></select></label>
           <button class="button button-outline" id="apply-song-transpose" type="button" disabled>Aplicar</button>
         </div>
         <p class="field-help" id="edit-transpose-status" role="status">O tom dos acordes informa a tonalidade atual do texto. Aplicar transpõe os acordes para o destino escolhido.</p>
-      </fieldset>
-      <details class="editor-preview" id="editor-preview">
-        <summary>Prévia da cifra</summary>
-        <p class="field-help" id="editor-preview-key"></p>
-        <div class="chart" id="editor-chart"></div>
       </details>
       <fieldset id="membership"><legend>Adicionar às playlists</legend><div id="song-folders"></div></fieldset>
+      </div>
+      <div id="editor-resize" class="editor-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-label="Ajustar tamanho da edição e da prévia" title="Arraste para redimensionar"></div>
+      <section class="editor-preview" id="editor-preview" aria-label="Prévia da cifra">
+        <h3>Prévia da cifra</h3>
+        <p class="field-help" id="editor-preview-key"></p>
+        <div class="chart split-chart" id="editor-chart"></div>
+      </section>
+      </div>
       <div class="dialog-actions">
         <button class="button button-danger" type="button" id="delete-song" hidden>Excluir cifra</button>
         <button class="button button-quiet" type="button" data-close="song-dialog">Cancelar</button>

@@ -72,6 +72,30 @@ const Library = (() => {
     };
   }
 
+  function performanceSettings(settings, song) {
+    return {
+      offset: bounded(settings?.offset, -11, 11, 0),
+      ...(Number.isInteger(settings?.splitFont) ? { splitFont: bounded(settings.splitFont, 12, 36, 16) } : {}),
+      ...([.25, .5, 1, 2, 4].includes(settings?.scrollFactor) ? { scrollFactor: settings.scrollFactor } : {}),
+      ...(typeof settings?.youtube === 'string' ? { youtube: youtube(settings.youtube)?.url ?? '' } : {}),
+      bpm: bounded(settings?.bpm, 30, 300, song.bpm),
+      meter: [2, 3, 4, 6].includes(settings?.meter) ? settings.meter : 4
+    };
+  }
+
+  function viewSettings(data, fallback = {}) {
+    const viewMode = ['chords', 'both', 'degrees'].includes(data?.viewMode) ? data.viewMode
+      : typeof data?.showDegrees === 'boolean' ? (data.showDegrees ? 'both' : 'chords')
+      : ['chords', 'both', 'degrees'].includes(fallback.viewMode) ? fallback.viewMode : fallback.showDegrees ? 'both' : 'chords';
+    const display = data?.display ?? fallback.display ?? {};
+    return {
+      font: bounded(data?.font, 12, 36, bounded(fallback.font, 12, 36, 16)),
+      speed: bounded(data?.speed, 1, 8, bounded(fallback.speed, 1, 8, 3)),
+      viewMode, showDegrees: viewMode !== 'chords',
+      display: { metronome: display.metronome !== false, scroll: display.scroll !== false, video: display.video !== false }
+    };
+  }
+
   function normalize(data) {
     if (!Array.isArray(data?.songs) || !Array.isArray(data.folders)) {
       throw new Error('A cópia não contém uma biblioteca válida.');
@@ -85,7 +109,9 @@ const Library = (() => {
         libraries.set(library.id, {
           id: library.id, name: library.name.trim().slice(0, 80),
           cover: validCover(library.cover), youtube: youtube(library.youtube)?.url ?? '',
-          practice: tempoSettings(library.practice)
+          practice: tempoSettings(library.practice),
+          ...viewSettings(library, data),
+          songOrder: Array.isArray(library.songOrder) ? [...new Set(library.songOrder.filter(validId))] : []
         });
       }
     }
@@ -98,8 +124,10 @@ const Library = (() => {
         throw new Error('A cópia contém uma cifra inválida.');
       }
       ids.add(song.id);
+      const membership = Array.isArray(song.libraryIds) ? song.libraryIds : [song.libraryId];
+      const libraryIds = [...new Set(membership.filter(id => id !== defaultLibrary && libraries.has(id)))];
       return {
-        id: song.id, libraryId: song.libraryId === null ? null : (libraries.has(song.libraryId) ? song.libraryId : defaultLibrary),
+        id: song.id, libraryIds, libraryId: libraryIds[0] ?? null,
         title: song.title.slice(0, 120), chart: song.chart,
         artist: typeof song.artist === 'string' ? song.artist.slice(0, 120) : '',
         key: song.key,
@@ -124,28 +152,47 @@ const Library = (() => {
     for (const song of songs) {
       const settings = data.practice?.[song.id];
       if (!settings || typeof settings !== 'object') continue;
-      practice[song.id] = {
-        offset: bounded(settings.offset, -11, 11, 0),
-        ...(Number.isInteger(settings.splitFont) ? { splitFont: bounded(settings.splitFont, 12, 36, 16) } : {}),
-        ...([.25, .5, 1, 2, 4].includes(settings.scrollFactor) ? { scrollFactor: settings.scrollFactor } : {}),
-        bpm: bounded(settings.bpm, 30, 300, song.bpm),
-        meter: [2, 3, 4, 6].includes(settings.meter) ? settings.meter : 4
-      };
+      practice[song.id] = performanceSettings(settings, song);
     }
-    return {
-      songs, folders, practice, libraries: [...libraries.values()], activeLibraryId,
-      stagePlan: { songIds: [...new Set((Array.isArray(data.stagePlan?.songIds) ? data.stagePlan.songIds : []).filter(id => songLibraries.has(id)))], playlistId: folders.some(folder => folder.id === data.stagePlan?.playlistId) ? data.stagePlan.playlistId : null },
-      activeId: songLibraries.has(data.activeId) ? data.activeId
-        : songs.find(song => song.libraryId === activeLibraryId)?.id ?? null,
-      rehearsal: tempoSettings(data.rehearsal),
-      font: bounded(data.font, 12, 36, 16),
-      speed: bounded(data.speed, 1, 8, 3),
-      showDegrees: Boolean(data.showDegrees),
-      display: {
-        metronome: data.display?.metronome !== false,
-        scroll: data.display?.scroll !== false,
-        video: data.display?.video !== false
+    const practiceByLibrary = {};
+    const plansByLibrary = {};
+    const normalizePlan = (plan, context = null) => {
+      const playlist = folders.find(folder => folder.id === plan?.playlistId);
+      const libraryId = playlist?.libraryId ?? plan?.libraryId ?? context;
+      return {
+        songIds: [...new Set((Array.isArray(plan?.songIds) ? plan.songIds : []).filter(id => songLibraries.has(id)))],
+        playlistId: playlist?.id ?? null,
+        libraryId: libraries.has(libraryId) && libraryId !== defaultLibrary ? libraryId : null
+      };
+    };
+    const stagePlan = normalizePlan(data.stagePlan);
+    for (const library of libraries.values()) {
+      if (library.id === defaultLibrary) continue;
+      const assigned = songs.filter(song => song.libraryIds.includes(library.id));
+      const assignedIds = new Set(assigned.map(song => song.id));
+      library.songOrder = [...new Set([...(library.songOrder ?? []).filter(id => assignedIds.has(id)), ...assigned.map(song => song.id)])];
+      const contextual = {};
+      const source = data.practiceByLibrary?.[library.id];
+      for (const song of songs) {
+        const saved = source?.[song.id];
+        if (saved && typeof saved === 'object') contextual[song.id] = performanceSettings(saved, song);
+        else if (!data.practiceByLibrary && assignedIds.has(song.id) && practice[song.id]) {
+          // The older one-library data retains its exact original practice settings.
+          contextual[song.id] = { ...practice[song.id] };
+        }
       }
+      if (Object.keys(contextual).length) practiceByLibrary[library.id] = contextual;
+      const plan = data.stagePlansByLibrary?.[library.id] ?? (stagePlan.libraryId === library.id ? stagePlan : null);
+      if (plan) plansByLibrary[library.id] = normalizePlan(plan, library.id);
+    }
+    const generalStagePlan = normalizePlan(data.generalStagePlan ?? (stagePlan.libraryId === null ? stagePlan : null));
+    return {
+      songs, folders, practice, practiceByLibrary, libraries: [...libraries.values()], activeLibraryId,
+      stagePlan, generalStagePlan, stagePlansByLibrary: plansByLibrary,
+      activeId: songLibraries.has(data.activeId) ? data.activeId
+        : songs.find(song => song.libraryIds.includes(activeLibraryId))?.id ?? null,
+      rehearsal: tempoSettings(data.rehearsal),
+      ...viewSettings(data)
     };
   }
 
@@ -175,7 +222,8 @@ const Library = (() => {
     for (const song of imported.songs) {
       const existing = songs.get(song.id);
       if (existing && !existing.example) {
-        if (!existing.youtube && song.youtube) songs.set(song.id, { ...existing, youtube: song.youtube });
+        const libraryIds = [...new Set([...(existing.libraryIds ?? []), ...(song.libraryIds ?? [])])];
+        songs.set(song.id, { ...existing, youtube: existing.youtube || song.youtube, libraryIds, libraryId: libraryIds[0] ?? null });
         continue;
       }
       songs.set(song.id, song);
@@ -191,7 +239,11 @@ const Library = (() => {
       folders.set(folder.id, { ...(existing ?? folder), songIds });
     }
 
-    return { ...current, practice, libraries: [...libraries.values()], songs: [...songs.values()], folders: [...folders.values()] };
+    const practiceByLibrary = { ...current.practiceByLibrary };
+    for (const [id, settings] of Object.entries(imported.practiceByLibrary ?? {})) {
+      practiceByLibrary[id] = { ...settings, ...(practiceByLibrary[id] ?? {}) };
+    }
+    return normalize({ ...current, practice, practiceByLibrary, libraries: [...libraries.values()], songs: [...songs.values()], folders: [...folders.values()] });
   }
 
   function copy(state) {

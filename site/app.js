@@ -47,8 +47,10 @@ let libraryScope = allLibraries;
 let readingId = null;
 let stage = false;
 let stageDraft = [];
+let stageDraftLibrary = null;
 let collection = 'all';
 let editingSong = null;
+let editorDirty = false;
 let editingFolder = null;
 let quickPlaylistSongId = null;
 let editingLibrary = null;
@@ -143,6 +145,48 @@ function icon(name, className) {
   return node;
 }
 
+function initEditorResize() {
+  const grip = find('editor-resize');
+  const panes = find('editor-panes');
+  const key = 'pasta-musical-editor-width';
+  let share = 50;
+  try {
+    const saved = Number(localStorage.getItem(key));
+    if (saved >= 25 && saved <= 75) share = saved;
+  } catch {}
+  function apply(value, persist = false) {
+    share = Math.min(75, Math.max(25, value));
+    panes.style.setProperty('--editor-left', share + '%');
+    grip.setAttribute('aria-valuenow', String(Math.round(share)));
+    if (persist) try { localStorage.setItem(key, String(share)); } catch {}
+  }
+  let drag = null;
+  grip.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || window.innerWidth <= 780) return;
+    event.preventDefault();
+    grip.focus();
+    drag = { id: event.pointerId, x: event.clientX, share, width: Math.max(1, panes.clientWidth - 14) };
+    grip.setPointerCapture(event.pointerId);
+  });
+  grip.addEventListener('pointermove', event => {
+    if (drag?.id === event.pointerId) apply(drag.share + (event.clientX - drag.x) * 100 / drag.width);
+  });
+  const finish = event => {
+    if (drag?.id !== event.pointerId) return;
+    drag = null;
+    if (grip.hasPointerCapture(event.pointerId)) grip.releasePointerCapture(event.pointerId);
+    apply(share, true);
+  };
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) grip.addEventListener(type, finish);
+  grip.addEventListener('dblclick', () => apply(50, true));
+  grip.addEventListener('keydown', event => {
+    const value = ({ ArrowLeft: share - 2, ArrowRight: share + 2, Home: 25, End: 75 })[event.key];
+    if (value === undefined) return;
+    event.preventDefault();
+    apply(value, true);
+  });
+  apply(share);
+}
 function initLibraryResize() {
   const grip = find('library-resize');
   const key = 'pasta-musical-sidebar-width';
@@ -214,11 +258,39 @@ function libraryName(id) {
 }
 
 function songLibraryName(id) {
-  return id === null ? 'Sem biblioteca' : libraryName(id);
+  return !id || id === 'principal' ? 'Sem biblioteca' : libraryName(id);
 }
 
+function songLibraries(song) {
+  return song.libraryIds ?? (song.libraryId && song.libraryId !== 'principal' ? [song.libraryId] : []);
+}
+function songLibraryLabel(song) {
+  return songLibraries(song).map(libraryName).filter(Boolean).join(' · ') || 'Sem biblioteca';
+}
+function concreteLibrary(id) {
+  return id && id !== allLibraries && id !== 'principal' && libraryName(id) ? id : null;
+}
+function currentContext() {
+  return stage ? concreteLibrary(state.stagePlan?.libraryId) : concreteLibrary(libraryScope);
+}
+function preferencesFor(context) {
+  return state.libraries.find(library => library.id === context && context !== 'principal') ?? state;
+}
+function viewPreferences() {
+  return preferencesFor(currentContext());
+}
+function chartViewMode() {
+  return viewPreferences().viewMode ?? (viewPreferences().showDegrees ? 'both' : 'chords');
+}
 function librarySongs(scope = libraryScope) {
-  return scope === allLibraries ? state.songs : state.songs.filter(song => song.libraryId === scope);
+  if (scope === allLibraries) return state.songs;
+  const library = state.libraries.find(item => item.id === scope);
+  const assigned = state.songs.filter(song => songLibraries(song).includes(scope));
+  if (!library) return assigned;
+  const byId = new Map(assigned.map(song => [song.id, song]));
+  const ids = [...new Set([...(library.songOrder ?? []).filter(id => byId.has(id)), ...assigned.map(song => song.id)])];
+  library.songOrder = ids;
+  return ids.map(id => byId.get(id));
 }
 
 function libraryPlaylists(scope = libraryScope) {
@@ -234,7 +306,7 @@ function setReadingSong(id) {
   readingId = id;
   state.activeId = id;
   const song = activeSong();
-  if (song && libraryName(song.libraryId)) state.activeLibraryId = song.libraryId;
+  if (song && currentContext()) state.activeLibraryId = currentContext();
 }
 
 function stageSongs() {
@@ -249,11 +321,14 @@ function availableSplitSongs() {
 }
 
 function toneLabel(song) {
-  return 'Tom ' + Music.label(Music.transposeKey(song.key, state.practice[song.id]?.offset ?? 0));
+  return 'Tom ' + Music.label(Music.transposeKey(song.key, songPractice(song).offset ?? 0));
 }
 
-function songPractice(song) {
-  return state.practice[song.id] ??= { offset: 0, bpm: song.bpm, meter: 4 };
+function songPractice(song, context = currentContext()) {
+  const base = state.practice[song.id] ??= { offset: 0, bpm: song.bpm, meter: 4 };
+  if (!context) return base;
+  const byLibrary = state.practiceByLibrary[context] ??= {};
+  return byLibrary[song.id] ??= { ...base };
 }
 
 function practice() {
@@ -269,7 +344,7 @@ function isLibraryHome() {
 }
 
 function workingLibrary(song = activeSong()) {
-  return state.libraries.find(library => library.id === (song ? song.libraryId : libraryScope));
+  return state.libraries.find(library => library.id === currentContext());
 }
 
 function inCollection() {
@@ -299,11 +374,11 @@ function navButton({ id, label, symbol, count, detail }) {
 function renderLibrary() {
   const libraryChoice = find('library-choice');
   libraryChoice.replaceChildren(
-    new Option('Biblioteca principal', allLibraries),
+    new Option('Todas as cifras', allLibraries),
     ...state.libraries.filter(library => library.id !== 'principal').map(library => new Option(library.name, library.id))
   );
   libraryChoice.value = libraryScope;
-  const selectedName = libraryChoice.selectedOptions[0].textContent;
+  const selectedName = libraryChoice.selectedOptions[0]?.textContent ?? 'Todas as cifras';
   find('library-scope-title').textContent = selectedName;
   find('edit-library').hidden = !libraryName(libraryScope);
   find('open-data').hidden = !libraryScope;
@@ -326,7 +401,7 @@ function renderLibrary() {
   const playing = activeSong();
   const showingOutsideCollection = playing && !inCollection().some(song => song.id === playing.id);
   document.querySelector('.breadcrumb').hidden = !libraryScope && !playing;
-  find('active-library-name').textContent = showingOutsideCollection ? songLibraryName(playing.libraryId) : selectedName;
+  find('active-library-name').textContent = showingOutsideCollection ? songLibraryLabel(playing) : selectedName;
   find('collection-name').textContent = showingOutsideCollection ? 'Cifra'
     : folder?.name ?? (collection === 'favorites' ? 'Favoritas' : 'Todas as cifras');
   find('edit-folder').hidden = !folder || !!showingOutsideCollection;
@@ -337,6 +412,7 @@ function renderLibrary() {
 }
 
 function showSongFromMenu(song, focusChart = false) {
+  if (!exitInlineEditor()) return;
   leaveSplit();
   stopPractice();
   setReadingSong(song.id);
@@ -422,7 +498,7 @@ function renderGlobalSearch() {
     button.dataset.song = song.id;
     button.setAttribute('aria-current', String(readingId === song.id));
     const label = element('span');
-    label.append(element('strong', '', song.title), element('small', '', songLibraryName(song.libraryId) + ' · ' + toneLabel(song)));
+    label.append(element('strong', '', song.title), element('small', '', songLibraryLabel(song) + ' · ' + toneLabel(song)));
     button.append(icon('music', 'song-thumb'), label);
     button.addEventListener('click', () => showSongFromMenu(song));
     results.append(quickSongRow(button, song));
@@ -433,6 +509,7 @@ function renderGlobalSearch() {
 function renderSongs() {
   const playlist = libraryPlaylists().find(folder => folder.id === collection);
   const order = inCollection();
+  const libraryOrder = !playlist && collection === 'all' && concreteLibrary(libraryScope) ? state.libraries.find(item => item.id === libraryScope)?.songOrder : null;
   const positions = new Map(order.map((song, index) => [song.id, index]));
   find('song-count').textContent = order.length;
   shell.songs.replaceChildren(...order.map(song => {
@@ -442,7 +519,7 @@ function renderSongs() {
     const label = element('span');
     const tone = toneLabel(song);
     const position = positions.get(song.id);
-    const description = libraryScope === allLibraries ? songLibraryName(song.libraryId) + ' · ' + tone
+    const description = libraryScope === allLibraries ? songLibraryLabel(song) + ' · ' + tone
       : playlist ? tone : song.example ? 'Cifra de exemplo' : song.artist || tone;
     label.append(element('strong', '', song.title), element('small', '', description));
     if (playlist) {
@@ -454,9 +531,9 @@ function renderSongs() {
     }
     button.append(label);
     button.addEventListener('click', () => showSongFromMenu(song));
-    if (!playlist) return quickSongRow(button, song);
+    if (!playlist && !libraryOrder) return quickSongRow(button, song);
     const row = element('div', 'playlist-track quick-playlist-track');
-    row.append(button, quickPlaylistButton(song), trackOrderControls(playlist, song));
+    row.append(button, quickPlaylistButton(song), trackOrderControls(playlist ?? { songIds: libraryOrder }, song));
     return row;
   }));
   if (!order.length) shell.songs.append(element('p', 'sidebar-empty', 'Nenhuma cifra nesta coleção.'));
@@ -491,6 +568,7 @@ function trackOrderControls(playlist, song) {
 }
 
 function selectCollection(id, fromLibrary = false) {
+  if (!exitInlineEditor()) return;
   const mobile = shell.library.classList.contains('is-open');
   leaveSplit();
   const focusWasOnNav = document.activeElement?.classList.contains('nav-item');
@@ -538,7 +616,7 @@ function renderOverview() {
   list.replaceChildren(...songs.map(song => {
     const button = element('button', 'song-item overview-song');
     const label = element('span');
-    const detail = libraryScope === allLibraries ? songLibraryName(song.libraryId) + ' · ' + toneLabel(song) : toneLabel(song);
+    const detail = libraryScope === allLibraries ? songLibraryLabel(song) + ' · ' + toneLabel(song) : toneLabel(song);
     label.append(element('strong', '', song.title), element('small', '', detail));
     button.append(icon('music', 'song-thumb'), label, icon('chevron-right', 'overview-chevron'));
     button.addEventListener('click', () => showSongFromMenu(song, true));
@@ -571,13 +649,14 @@ function renderPlayer() {
   renderVideo();
   positionTools();
   if (!hasPage) {
-    find('empty-title').textContent = 'Biblioteca principal';
+    find('empty-title').textContent = 'Todas as cifras';
     find('empty-message').textContent = 'Você também pode buscar uma cifra em todo o acervo.';
     find('empty-new').hidden = true;
     return;
   }
 
   shell.meter.value = practice().meter;
+  updateSpeed();
   refreshTempo();
   showBeats();
   const category = find('song-category');
@@ -588,7 +667,7 @@ function renderPlayer() {
   artist.textContent = song?.artist ?? '';
 
   if (overview) {
-    find('song-title').textContent = library?.name ?? 'Biblioteca principal';
+    find('song-title').textContent = library?.name ?? 'Todas as cifras';
     renderOverview();
     return;
   }
@@ -639,17 +718,26 @@ function updateKeyPicker(picker, song) {
 function renderChart() {
   const song = activeSong();
   updateKeyPicker(find('key-value'), song);
-  find('toggle-degrees').setAttribute('aria-pressed', String(state.showDegrees));
-  find('split-degrees').setAttribute('aria-pressed', String(state.showDegrees));
-  find('degrees-note').hidden = !state.showDegrees;
+  const mode = chartViewMode();
+  find('toggle-degrees').value = mode;
+  find('split-degrees').value = mode;
+  find('degrees-note').hidden = mode === 'chords';
   renderSongChart(shell.chart, song);
 }
 
 function renderSongChart(target, song, settings = songPractice(song)) {
   const fragment = document.createDocumentFragment();
-  target.classList.toggle('with-degrees', state.showDegrees);
+  const mode = chartViewMode();
+  const both = mode === 'both';
+  target.classList.toggle('with-degrees', both);
   const { offset } = settings;
-  const lines = Music.parseChart(song.chart, song.key, offset, state.showDegrees);
+  let lines = Music.parseChart(song.chart, song.key, offset, mode !== 'chords');
+  if (mode === 'degrees') {
+    lines = lines.map(line => line.kind === 'chords'
+      ? { ...line, chords: line.chords.map(token => token.chord ? { ...token, text: token.degree.padEnd(token.columns, ' '), degree: '' } : token) }
+      : line.kind === 'inline' ? { ...line, pieces: line.pieces.map(piece => piece.chord ? { ...piece, chord: piece.degree, degree: '' } : piece) }
+      : line);
+  }
   if (target.classList.contains('split-chart')) {
     target.splitLines = lines;
     target.splitLayoutKey = null;
@@ -664,7 +752,7 @@ function renderSongChart(target, song, settings = songPractice(song)) {
     } else if (line.kind === 'chords') {
       for (const token of line.chords) {
         row.append(' '.repeat(token.padding));
-        if (state.showDegrees) {
+        if (both) {
           const block = element('span', 'degree-piece');
           block.style.minWidth = token.columns + 'ch';
           block.append(element('span', 'degree', token.degree), element('span', token.chord ? 'chord' : '', token.text));
@@ -677,7 +765,7 @@ function renderSongChart(target, song, settings = songPractice(song)) {
       for (const piece of line.pieces) {
         if (!piece.chord && !piece.text) continue;
         const block = element('span', 'inline-piece');
-        if (state.showDegrees) block.append(element('span', 'degree', piece.degree));
+        if (both) block.append(element('span', 'degree', piece.degree));
         block.append(element('span', 'chord', piece.chord), element('span', '', piece.text));
         row.append(block);
       }
@@ -750,7 +838,7 @@ function renderSplitChoices() {
   const collectionSongs = inCollection();
   const candidates = stage ? availableSplitSongs() : [...new Set([...collectionSongs, ...availableSplitSongs()])];
   const visible = candidates.filter(song => searchable(song.title + ' ' + song.artist).includes(query));
-  fillChecks(find('split-choices'), visible.map(({ id, title, libraryId }) => ({ id, text: libraryName(libraryScope) === '' ? title + ' · ' + songLibraryName(libraryId) : title })), splitDraft, 'split');
+  fillChecks(find('split-choices'), visible.map(song => ({ id: song.id, text: libraryName(libraryScope) === '' ? song.title + ' · ' + songLibraryLabel(song) : song.title })), splitDraft, 'split');
   if (!visible.length) find('split-choices').append(element('p', 'field-help', 'Nenhuma cifra encontrada.'));
   updateSplitChoices();
 }
@@ -945,7 +1033,7 @@ function splitFontControls(song, chart) {
   stepper.append(smaller, size, larger);
 
   function update() {
-    const value = settings.splitFont ?? state.font;
+    const value = settings.splitFont ?? viewPreferences().font;
     chart.style.setProperty('--chart-size', value + 'px');
     size.value = value;
     size.title = 'Tamanho da letra: ' + value + ' px';
@@ -956,7 +1044,7 @@ function splitFontControls(song, chart) {
   chart.fitSplitChart = update;
 
   function change(delta) {
-    settings.splitFont = Music.clamp((settings.splitFont ?? state.font) + delta, 12, 36);
+    settings.splitFont = Music.clamp((settings.splitFont ?? viewPreferences().font) + delta, 12, 36);
     saveLibrary();
     update();
   }
@@ -1101,7 +1189,7 @@ function splitPanel(song) {
   chart.tabIndex = 0;
   chart.setAttribute('aria-label', 'Acordes e letra de ' + song.title);
   controls.prepend(splitFontControls(song, chart));
-  if (state.display.scroll) {
+  if (viewPreferences().display.scroll) {
     const scrollControls = element('div', 'split-scroll-controls');
     const factor = element('select', 'scroll-factor');
     factor.setAttribute('aria-label', 'Multiplicador da rolagem de ' + song.title);
@@ -1172,14 +1260,14 @@ function openSplit(event) {
 }
 
 function updateTypography() {
-  shell.chart.style.setProperty('--chart-size', state.font + 'px');
-  find('font-value').value = state.font;
-  find('smaller-text').disabled = state.font <= 12;
-  find('larger-text').disabled = state.font >= 36;
+  shell.chart.style.setProperty('--chart-size', viewPreferences().font + 'px');
+  find('font-value').value = viewPreferences().font;
+  find('smaller-text').disabled = viewPreferences().font <= 12;
+  find('larger-text').disabled = viewPreferences().font >= 36;
 }
 
 function changeFont(delta) {
-  state.font = Music.clamp(state.font + delta, 12, 36);
+  viewPreferences().font = Music.clamp(viewPreferences().font + delta, 12, 36);
   saveLibrary();
   updateTypography();
 }
@@ -1208,7 +1296,7 @@ function songEligibleFolders(libraryId) {
 }
 
 function renderSongMembership(members = []) {
-  const folders = songEligibleFolders(find('song-library').value || null);
+  const folders = songEligibleFolders();
   find('membership').hidden = !folders.length;
   fillChecks(find('song-folders'), folders.map(({ id, name }) => ({ id, text: name })), members, 'folders');
 }
@@ -1222,7 +1310,26 @@ function renderPlaylistMembers(members = []) {
   renderFolderOrder();
 }
 
+function inlineEditorOpen() {
+  return !find('inline-song-editor').hidden;
+}
+function closeSongEditor() {
+  if (inlineEditorOpen()) {
+    find('inline-song-editor').hidden = true;
+    document.body.classList.remove('editing-song');
+    shell.songDialog.append(shell.songForm);
+  } else if (shell.songDialog.open) shell.songDialog.close();
+  editorDirty = false;
+  editingSong = null;
+}
+function exitInlineEditor() {
+  if (!inlineEditorOpen()) return true;
+  if (editorDirty && !window.confirm('Sair da edição sem salvar as alterações?')) return false;
+  closeSongEditor();
+  return true;
+}
 function openSong(song) {
+  if (!exitInlineEditor()) return;
   stopScroll();
   showLibrary(false);
   editingSong = song?.id ?? null;
@@ -1240,23 +1347,31 @@ function openSong(song) {
   find('song-paste-status').textContent = 'Ao colar, os campos serão preenchidos para você revisar.';
   find('song-import-file').value = '';
   find('song-import-status').textContent = 'Arquivos TXT e ChordPro. Revise título, artista e tonalidade após importar.';
-  find('editor-preview').open = false;
+  find('edit-transpose').open = false;
+  editorDirty = false;
   fields.source.value = song?.source ?? '';
   fields.bpm.value = song?.bpm ?? 84;
   fields.chart.value = song?.chart ?? '';
-  const picker = find('song-library');
-  picker.replaceChildren(new Option('Sem biblioteca', ''), ...state.libraries.map(library => new Option(library.name, library.id)));
-  picker.value = song?.libraryId ?? '';
-  picker.disabled = false;
-  picker.closest('label').hidden = false;
-  const members = song ? songEligibleFolders(song.libraryId).filter(folder => folder.songIds.includes(song.id)).map(folder => folder.id) : [];
+  fillChecks(find('song-library'), state.libraries.filter(library => library.id !== 'principal').map(library => ({ id: library.id, text: library.name })), song ? songLibraries(song) : [], 'libraries');
+  find('song-library-empty').hidden = state.libraries.some(library => library.id !== 'principal');
+  const members = song ? songEligibleFolders().filter(folder => folder.songIds.includes(song.id)).map(folder => folder.id) : [];
   renderSongMembership(members);
   fillEditorTargets();
-  shell.songDialog.showModal();
-  (song ? fields.title : find('song-paste-text')).focus();
+  if (song) {
+    find('inline-song-editor').append(shell.songForm);
+    find('inline-song-editor').hidden = false;
+    document.body.classList.add('editing-song');
+    window.scrollTo(0, 0);
+  } else {
+    shell.songDialog.append(shell.songForm);
+    shell.songDialog.showModal();
+  }
+  updateEditorPreview();
+  (song ? fields.title : find('song-paste-text')).focus({ preventScroll: true });
 }
 
 function openFolder(folder, initialSongId = null) {
+  if (!exitInlineEditor()) return;
   stopScroll();
   showLibrary(false);
   editingFolder = folder?.id ?? null;
@@ -1276,6 +1391,7 @@ function openFolder(folder, initialSongId = null) {
 }
 
 function selectLibrary(id) {
+  if (!exitInlineEditor()) { find('library-choice').value = libraryScope; return; }
   if (id === libraryScope || (id && id !== allLibraries && !libraryName(id))) return;
   stopPractice();
   leaveSplit();
@@ -1345,6 +1461,7 @@ async function updateCoverDraft(event) {
 }
 
 function openLibraryEditor(library) {
+  if (!exitInlineEditor()) return;
   stopScroll();
   showLibrary(false);
   editingLibrary = library?.id ?? null;
@@ -1377,7 +1494,8 @@ function saveLibraryName(event) {
     renderPlayer();
   } else {
     const id = newId();
-    state.libraries.push({ id, name, cover: coverDraft });
+    state.libraries.push({ id, name, cover: coverDraft, youtube: '', practice: { bpm: 84, meter: 4 }, songOrder: [],
+      font: state.font, speed: state.speed, viewMode: state.viewMode, showDegrees: state.showDegrees, display: { ...state.display } });
     selectLibrary(id);
   }
   notify('Biblioteca salva.');
@@ -1385,17 +1503,20 @@ function saveLibraryName(event) {
 
 function videoOwner() {
   const song = activeSong();
-  if (song) return { song: true, record: song };
+  if (song) {
+    const context = currentContext();
+    return { song: true, record: song, context, settings: context ? songPractice(song, context) : song };
+  }
   const library = workingLibrary();
   return library ? { song: false, record: library } : null;
 }
 
 function currentVideo() {
   const owner = videoOwner();
-  const own = Library.youtube(owner?.record.youtube);
+  const own = Library.youtube((owner?.settings ?? owner?.record)?.youtube);
   if (own) return { ...own, inherited: false };
   if (!owner?.song) return null;
-  const inherited = Library.youtube(workingLibrary()?.youtube);
+  const inherited = Library.youtube(owner.context ? owner.record.youtube : null) ?? Library.youtube(workingLibrary()?.youtube);
   return inherited ? { ...inherited, inherited: true } : null;
 }
 
@@ -1424,7 +1545,7 @@ function renderVideo() {
   find('toggle-video').hidden = !reference;
   const edit = find('edit-video');
   edit.hidden = !owner;
-  edit.textContent = owner?.record.youtube ? 'Editar link' : 'Adicionar link';
+  edit.textContent = (owner?.settings ?? owner?.record)?.youtube ? 'Editar link' : 'Adicionar link';
 }
 
 function toggleVideo() {
@@ -1452,10 +1573,10 @@ function toggleVideo() {
 function editVideo() {
   const owner = videoOwner();
   if (!owner) return;
-  editingVideo = { song: owner.song, id: owner.record.id };
+  editingVideo = { song: owner.song, id: owner.record.id, context: owner.context ?? null };
   const input = find('video-form').elements.link;
-  input.value = owner.record.youtube ?? '';
-  find('video-owner').textContent = owner.song ? owner.record.title : owner.record.name;
+  input.value = (owner.settings ?? owner.record).youtube ?? '';
+  find('video-owner').textContent = owner.song ? owner.record.title + (owner.context ? ' · ' + libraryName(owner.context) : '') : owner.record.name;
   find('video-form-help').textContent = owner.song
     ? 'Deixe o campo vazio para usar a referência da biblioteca.'
     : 'O link fica disponível nas cifras que usarem a referência da biblioteca.';
@@ -1479,7 +1600,8 @@ function saveVideo(event) {
     find('video-form-help').textContent = 'Cole o endereço de um vídeo ou playlist do YouTube.';
     return;
   }
-  owner.youtube = reference?.url ?? '';
+  const target = editingVideo.song && editingVideo.context ? songPractice(owner, editingVideo.context) : owner;
+  target.youtube = reference?.url ?? '';
   find('video-dialog').close();
   saveLibrary();
   renderVideo();
@@ -1487,16 +1609,20 @@ function saveVideo(event) {
 }
 
 function updateEditorPreview() {
-  if (!find('editor-preview').open) return;
   if (!shell.songForm.elements.key.value) {
     find('editor-preview-key').textContent = 'Selecione o tom dos acordes para ver a prévia.';
-    find('editor-chart').replaceChildren();
+    const preview = find('editor-chart');
+    preview.splitLines = null;
+    preview.splitLayoutKey = null;
+    preview.replaceChildren();
     return;
   }
   const fields = shell.songForm.elements;
   find('editor-preview-key').textContent = 'Tom original · ' + Music.label(fields.originalKey.value)
     + ' · Texto em ' + Music.label(fields.key.value);
-  renderSongChart(find('editor-chart'), { key: fields.key.value, chart: fields.chart.value }, { offset: 0 });
+  const preview = find('editor-chart');
+  preview.style.setProperty('--chart-size', viewPreferences().font + 'px');
+  renderSongChart(preview, { key: fields.key.value, chart: fields.chart.value }, { offset: 0 });
 }
 
 function preparePastedSong() {
@@ -1512,6 +1638,7 @@ function preparePastedSong() {
 
 function applyImportedChart(text) {
   const imported = Music.importChartText(text);
+  if (inlineEditorOpen()) editorDirty = true;
   const fields = shell.songForm.elements;
   fields.chart.value = imported.chart;
   if (imported.title) fields.title.value = imported.title.slice(0, 120);
@@ -1543,7 +1670,7 @@ async function importSongFile(event) {
   const previousText = shell.songForm.elements.chart.value;
   try {
     const text = await file.text();
-    if (!shell.songDialog.open || editorId !== editingSong || previousText !== shell.songForm.elements.chart.value) {
+    if ((!shell.songDialog.open && !inlineEditorOpen()) || editorId !== editingSong || previousText !== shell.songForm.elements.chart.value) {
       status.textContent = 'O editor mudou durante a leitura. Selecione o arquivo novamente.';
       return;
     }
@@ -1580,6 +1707,7 @@ function applyEditorTransposition() {
   }
   chart.value = text;
   key.value = target;
+  if (inlineEditorOpen()) editorDirty = true;
   updateEditorPreview();
   fillEditorTargets();
   find('edit-transpose-status').textContent = 'Acordes transpostos para ' + Music.label(target) + '. Salve a cifra para guardar a mudança.';
@@ -1640,7 +1768,8 @@ function saveSong(event) {
   const id = current?.id ?? newId();
   const song = {
     id,
-    libraryId: find('song-library').value || null,
+    libraryIds: data.getAll('libraries').filter(id => concreteLibrary(id)),
+    libraryId: data.getAll('libraries').find(id => concreteLibrary(id)) ?? null,
     title: data.get('title').trim(),
     artist: data.get('artist').trim(),
     key: data.get('key'),
@@ -1655,9 +1784,18 @@ function saveSong(event) {
 
   leaveSplit();
   stopPractice();
-  if (state.practice[id]) {
-    if (Music.transposeKey(current.key) !== song.key) state.practice[id].offset = 0;
-    if (current.bpm !== song.bpm) state.practice[id].bpm = song.bpm;
+  if (current) {
+    const adjust = settings => {
+      if (!settings) return;
+      // Preserve the target key of each arrangement when the underlying chord text is transposed.
+      if (Music.transposeKey(current.key) !== Music.transposeKey(song.key)) {
+        const target = Music.transposeKey(current.key, settings.offset ?? 0);
+        settings.offset = Music.keyOffset(song.key, target);
+      }
+      if (current.bpm !== song.bpm && settings.bpm === current.bpm) settings.bpm = song.bpm;
+    };
+    adjust(state.practice[id]);
+    for (const settings of Object.values(state.practiceByLibrary)) adjust(settings[id]);
   }
   state.songs = current ? state.songs.map(item => item.id === id ? song : item) : [song, ...state.songs];
   const members = data.getAll('folders');
@@ -1666,14 +1804,14 @@ function saveSong(event) {
     if (belongs && !folder.songIds.includes(id)) folder.songIds.push(id);
     if (!belongs) folder.songIds = folder.songIds.filter(songId => songId !== id);
   }
-  if (libraryScope !== allLibraries && libraryScope !== song.libraryId) {
+  if (libraryScope !== allLibraries && !songLibraries(song).includes(libraryScope) && !inCollection().some(item => item.id === id)) {
     libraryScope = allLibraries;
     collection = 'all';
   }
   setReadingSong(id);
   if (librarySongs().some(item => item.id === id) && !inCollection().some(item => item.id === id)) collection = 'all';
   shell.search.value = '';
-  shell.songDialog.close();
+  closeSongEditor();
   saveLibrary();
   renderLibrary();
   renderPlayer();
@@ -1705,7 +1843,7 @@ function askDeletion(type, id) {
   const record = isSong ? state.songs.find(item => item.id === id) : state.folders.find(item => item.id === id);
   find('confirm-title').textContent = isSong ? 'Excluir cifra?' : 'Excluir playlist?';
   find('confirm-message').textContent = isSong
-    ? '“' + record.title + '” será removida da biblioteca e das playlists.'
+    ? '“' + record.title + '” será removida de todas as bibliotecas e playlists.'
     : '“' + record.name + '” será removida. Suas cifras continuam na biblioteca.';
   shell.confirmDialog.returnValue = '';
   shell.confirmDialog.showModal();
@@ -1717,10 +1855,13 @@ function finishDeletion() {
   deletion = null;
   stopPractice();
   if (type === 'song') {
-    if (shell.songDialog.open) shell.songDialog.close();
+    if (shell.songDialog.open || inlineEditorOpen()) closeSongEditor();
     state.songs = state.songs.filter(song => song.id !== id);
     for (const folder of state.folders) folder.songIds = folder.songIds.filter(songId => songId !== id);
     delete state.practice[id];
+    for (const settings of Object.values(state.practiceByLibrary)) delete settings[id];
+    for (const library of state.libraries) if (library.songOrder) library.songOrder = library.songOrder.filter(songId => songId !== id);
+    for (const plan of [state.stagePlan, state.generalStagePlan, ...Object.values(state.stagePlansByLibrary)]) if (plan?.songIds) plan.songIds = plan.songIds.filter(songId => songId !== id);
     saveLibrary();
     selectCollection(collection);
     notify('Cifra excluída.');
@@ -1757,9 +1898,9 @@ function updateScrollTempo() {
   find('reader-scroll').title = 'Rolagem em ' + formatScrollBpm(settings) + ' BPM';
 }
 function updateSpeed() {
-  shell.speed.value = state.speed;
-  find('speed-value').value = state.speed + ' / 8';
-  shell.speed.setAttribute('aria-valuetext', state.speed + ' de 8');
+  shell.speed.value = viewPreferences().speed;
+  find('speed-value').value = viewPreferences().speed + ' / 8';
+  shell.speed.setAttribute('aria-valuetext', viewPreferences().speed + ' de 8');
 }
 function scrollPixelsPerSecond(settings, speed, lineHeight) {
   return settings.bpm * scrollFactor(settings) / 60 * lineHeight * speed / 6;
@@ -1776,7 +1917,7 @@ function stepChartScroll(chart, job, time) {
   const end = chartEnd(chart);
   if (chart.scrollTop >= end - 1) return stopChartScroll(chart);
   const lineHeight = parseFloat(getComputedStyle(chart).lineHeight) || 25;
-  job.target = Math.min(end, job.target + elapsed * scrollPixelsPerSecond(job.settings(), state.speed, lineHeight) / 1000);
+  job.target = Math.min(end, job.target + elapsed * scrollPixelsPerSecond(job.settings(), viewPreferences().speed, lineHeight) / 1000);
   chart.scrollTop = job.target;
   job.last = chart.scrollTop;
   job.frame = requestAnimationFrame(next => stepChartScroll(chart, job, next));
@@ -1937,7 +2078,7 @@ function stopPractice() {
 }
 
 function applyDisplay() {
-  const { metronome, scroll, video } = state.display;
+  const { metronome, scroll, video } = viewPreferences().display;
   const overview = isLibraryHome();
   const hasSong = Boolean(activeSong());
   const stageTools = stage && hasSong && !splitIds.length;
@@ -1969,7 +2110,7 @@ function applyDisplay() {
 function renderStagePlanner() {
   const query = searchable(find('stage-plan-search').value.trim());
   const visible = state.songs.filter(song => searchable(song.title + ' ' + song.artist).includes(query));
-  fillChecks(find('stage-plan-choices'), visible.map(song => ({ id: song.id, text: song.title + ' · ' + songLibraryName(song.libraryId) })), stageDraft, 'stage-song');
+  fillChecks(find('stage-plan-choices'), visible.map(song => ({ id: song.id, text: song.title + ' · ' + songLibraryLabel(song) })), stageDraft, 'stage-song');
   if (!visible.length) find('stage-plan-choices').append(element('p', 'field-help', 'Nenhuma cifra encontrada.'));
   const byId = new Map(state.songs.map(song => [song.id, song]));
   stageDraft = stageDraft.filter(id => byId.has(id));
@@ -2008,6 +2149,7 @@ function renderStagePlanner() {
   const selected = state.folders.find(folder => folder.id === find('stage-plan-source').value);
   const changed = Boolean(selected && sameStageMembers(selected.songIds, stageDraft) && !sameStageOrder(selected.songIds, stageDraft));
   find('stage-plan-save-order-row').hidden = !changed;
+  find('stage-plan-library').disabled = Boolean(selected);
   if (!changed) find('stage-plan-save-order').checked = false;
   find('stage-plan-empty').hidden = stageDraft.length > 0;
   find('stage-plan-start').disabled = stageDraft.length === 0;
@@ -2019,20 +2161,30 @@ function sameStageMembers(a, b) {
 function sameStageOrder(a, b) {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((id, i) => id === b[i]);
 }
+function updateStageToolChoices() {
+  const prefs = preferencesFor(stageDraftLibrary);
+  find('stage-plan-metro').checked = prefs.display.metronome;
+  find('stage-plan-scroll').checked = prefs.display.scroll;
+  find('stage-plan-video').checked = prefs.display.video;
+  find('stage-plan-library').value = stageDraftLibrary ?? '';
+}
 function openStagePlanner() {
+  if (!exitInlineEditor()) return;
   stopScroll();
   showLibrary(false);
-  const linkedPlaylist = state.folders.find(folder => folder.id === state.stagePlan?.playlistId);
-  const saved = state.stagePlan?.songIds ?? [];
+  stageDraftLibrary = currentContext();
+  const savedPlan = stage ? state.stagePlan : stageDraftLibrary ? state.stagePlansByLibrary[stageDraftLibrary] : state.generalStagePlan;
+  const linkedPlaylist = state.folders.find(folder => folder.id === savedPlan?.playlistId);
+  const saved = savedPlan?.songIds ?? [];
   stageDraft = [...(linkedPlaylist && !sameStageMembers(linkedPlaylist.songIds, saved) ? linkedPlaylist.songIds : saved)];
   find('stage-plan-save-order').checked = false;
   const source = find('stage-plan-source');
+  find('stage-plan-library').replaceChildren(new Option('Sem biblioteca', ''), ...state.libraries.filter(library => library.id !== 'principal').map(library => new Option(library.name, library.id)));
   source.replaceChildren(new Option('Sequência personalizada', ''), ...state.folders.map(folder => new Option(folder.name + ' · ' + songLibraryName(folder.libraryId), folder.id)));
-  source.value = state.stagePlan?.playlistId ?? '';
+  source.value = savedPlan?.playlistId ?? '';
+  if (linkedPlaylist) stageDraftLibrary = concreteLibrary(linkedPlaylist.libraryId);
   find('stage-plan-search').value = '';
-  find('stage-plan-metro').checked = state.display.metronome;
-  find('stage-plan-scroll').checked = state.display.scroll;
-  find('stage-plan-video').checked = state.display.video;
+  updateStageToolChoices();
   find('stage-plan-start').textContent = stage ? 'Aplicar repertório' : 'Iniciar palco';
   renderStagePlanner();
   find('stage-plan-dialog').showModal();
@@ -2049,8 +2201,11 @@ function applyStagePlan(event) {
   if (selectedPlaylist && find('stage-plan-save-order').checked && !find('stage-plan-save-order-row').hidden) {
     selectedPlaylist.songIds = [...songIds];
   }
-  state.stagePlan = { songIds, playlistId: selectedPlaylist?.id ?? null };
-  state.display = { metronome: find('stage-plan-metro').checked, scroll: find('stage-plan-scroll').checked, video: find('stage-plan-video').checked };
+  const context = concreteLibrary(selectedPlaylist?.libraryId) ?? stageDraftLibrary;
+  state.stagePlan = { songIds, playlistId: selectedPlaylist?.id ?? null, libraryId: context };
+  if (context) state.stagePlansByLibrary[context] = { ...state.stagePlan, songIds: [...songIds] };
+  else state.generalStagePlan = { ...state.stagePlan, songIds: [...songIds] };
+  preferencesFor(context).display = { metronome: find('stage-plan-metro').checked, scroll: find('stage-plan-scroll').checked, video: find('stage-plan-video').checked };
   leaveSplit();
   stopPractice();
   libraryScope = allLibraries;
@@ -2064,7 +2219,9 @@ function applyStagePlan(event) {
 }
 
 function setStage(enabled) {
+  const previousContext = currentContext();
   stage = Boolean(enabled && activeSong());
+  if (stage && currentContext()) state.activeLibraryId = currentContext();
   showLibrary(false);
   document.body.classList.toggle('is-stage', stage);
   find('toggle-stage').hidden = !stage;
@@ -2072,11 +2229,13 @@ function setStage(enabled) {
   find('toggle-stage').setAttribute('aria-pressed', String(stage));
   find('sheet-label').textContent = stage ? activeSong().title : 'Cifra';
   if (!stage) {
+    if (previousContext) libraryScope = previousContext;
     stopPractice();
     if (find('tools-dialog').open) find('tools-dialog').close();
   }
   positionTools();
   updatePlaylistNav();
+  if (activeSong()) { renderLibrary(); renderPlayer(); }
   window.scrollTo(0, 0);
 }
 
@@ -2139,7 +2298,12 @@ for (const [label, suffix] of [['Maior', ''], ['Menor', 'm']]) {
   find('song-original-key').append(group.cloneNode(true));
 }
 for (const button of document.querySelectorAll('[data-close]')) {
-  button.addEventListener('click', () => find(button.dataset.close).close());
+  button.addEventListener('click', () => {
+    if (button.dataset.close === 'song-dialog') {
+      if (inlineEditorOpen()) exitInlineEditor();
+      else closeSongEditor();
+    } else find(button.dataset.close).close();
+  });
 }
 
 find('home').addEventListener('click', () => {
@@ -2231,10 +2395,15 @@ find('song-paste-text').addEventListener('paste', event => {
 find('manual-song').addEventListener('click', () => {
   find('song-paste-step').hidden = true;
   find('song-edit-fields').hidden = false;
+  updateEditorPreview();
   shell.songForm.elements.title.focus();
 });
-shell.songForm.elements.chart.addEventListener('input', updateEditorPreview);
-find('editor-preview').addEventListener('toggle', updateEditorPreview);
+shell.songForm.addEventListener('input', event => {
+  if (inlineEditorOpen()) editorDirty = true;
+  if (['chart', 'key', 'originalKey'].includes(event.target.name)) updateEditorPreview();
+});
+shell.songForm.addEventListener('change', () => { if (inlineEditorOpen()) editorDirty = true; });
+shell.songDialog.addEventListener('close', () => { if (!inlineEditorOpen()) { editorDirty = false; editingSong = null; } });
 find('import-song-file').addEventListener('click', () => find('song-import-file').click());
 find('song-import-file').addEventListener('change', importSongFile);
 find('organize-song-text').addEventListener('click', () => {
@@ -2244,7 +2413,8 @@ find('organize-song-text').addEventListener('click', () => {
     find('song-import-status').textContent = error.message;
   }
 });
-find('song-library').addEventListener('change', () => renderSongMembership([...find('song-folders').querySelectorAll('input:checked')].map(input => input.value)));
+// Library membership is independent of playlist membership.
+find('song-library').addEventListener('change', () => { if (inlineEditorOpen()) editorDirty = true; });
 find('playlist-library').addEventListener('change', () => renderPlaylistMembers(folderOrder));
 find('edit-target-key').addEventListener('change', event => {
   find('apply-song-transpose').disabled = !event.target.value;
@@ -2296,8 +2466,11 @@ find('key-value').addEventListener('change', event => {
   renderSongs();
   renderGlobalSearch();
 });
-function toggleDegrees() {
-  state.showDegrees = !state.showDegrees;
+function toggleDegrees(event) {
+  const mode = event.target.value;
+  if (!['chords', 'both', 'degrees'].includes(mode)) return;
+  viewPreferences().viewMode = mode;
+  viewPreferences().showDegrees = mode !== 'chords';
   saveLibrary();
   renderChart();
   const songsById = new Map(state.songs.map(song => [song.id, song]));
@@ -2305,8 +2478,8 @@ function toggleDegrees() {
     renderSongChart(panel.querySelector('.split-chart'), songsById.get(panel.dataset.song));
   }
 }
-find('toggle-degrees').addEventListener('click', toggleDegrees);
-find('split-degrees').addEventListener('click', toggleDegrees);
+find('toggle-degrees').addEventListener('change', toggleDegrees);
+find('split-degrees').addEventListener('change', toggleDegrees);
 find('open-split').addEventListener('click', () => { if (stage) openSplitPicker(); });
 find('change-split').addEventListener('click', openSplitPicker);
 find('reset-split').addEventListener('click', () => find('split-panels').resetSplitLayout?.());
@@ -2345,7 +2518,7 @@ find('toggle-scroll').addEventListener('click', () => {
   toggleScroll();
 });
 shell.speed.addEventListener('input', () => {
-  state.speed = Number(shell.speed.value);
+  viewPreferences().speed = Number(shell.speed.value);
   updateSpeed();
   saveLibrary();
 });
@@ -2372,8 +2545,17 @@ find('stage-plan-search').addEventListener('input', renderStagePlanner);
 find('stage-plan-source').addEventListener('change', event => {
   find('stage-plan-save-order').checked = false;
   const playlist = state.folders.find(folder => folder.id === event.target.value);
-  if (playlist) stageDraft = [...playlist.songIds];
+  if (playlist) {
+    stageDraft = [...playlist.songIds];
+    stageDraftLibrary = concreteLibrary(playlist.libraryId);
+    updateStageToolChoices();
+  }
   renderStagePlanner();
+});
+find('stage-plan-library').addEventListener('change', event => {
+  if (find('stage-plan-source').value) return;
+  stageDraftLibrary = concreteLibrary(event.target.value);
+  updateStageToolChoices();
 });
 find('stage-plan-choices').addEventListener('change', event => {
   if (event.target.name !== 'stage-song') return;
@@ -2390,8 +2572,8 @@ find('stage-jump').addEventListener('change', event => {
 });
 for (const [id, name] of [['display-metro', 'metronome'], ['display-scroll', 'scroll'], ['display-video', 'video']]) {
   find(id).addEventListener('change', event => {
-    state.display[name] = event.target.checked;
-    if (name === 'metronome' && !state.display.metronome) stopMetronome();
+    viewPreferences().display[name] = event.target.checked;
+    if (name === 'metronome' && !viewPreferences().display.metronome) stopMetronome();
     if (name === 'video') renderVideo();
     applyDisplay();
     saveLibrary();
@@ -2426,7 +2608,7 @@ function authorizeDrive() {
 find('google-connect').addEventListener('click', authorizeDrive);
 find('google-reconnect').addEventListener('click', authorizeDrive);
 find('google-disconnect').addEventListener('click', () => {
-  if (sync.hasUnsaved() && !window.confirm('Há alterações ainda fora do Drive. Quer sair mesmo assim?')) return;
+  if ((sync.hasUnsaved() || (inlineEditorOpen() && editorDirty)) && !window.confirm('Há alterações ainda não salvas. Quer sair mesmo assim?')) return;
   leaving = true;
   GoogleDrive.disconnect();
   window.location.reload();
@@ -2437,7 +2619,7 @@ find('export-library').addEventListener('click', exportLibrary);
 find('import-library').addEventListener('click', () => find('import-file').click());
 find('import-file').addEventListener('change', importLibrary);
 window.addEventListener('beforeunload', event => {
-  if (leaving || !sync.hasUnsaved()) return;
+  if (leaving || (!sync.hasUnsaved() && !(inlineEditorOpen() && editorDirty))) return;
   event.preventDefault();
   event.returnValue = '';
 });
@@ -2452,6 +2634,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 initLibraryResize();
+initEditorResize();
+find('editor-chart').fitSplitChart = () => reflowSplitChart(find('editor-chart'));
+splitFitObserver?.observe(find('editor-chart'));
 positionTools();
 updateSpeed();
 renderLibrary();
