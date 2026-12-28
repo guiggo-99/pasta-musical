@@ -9,12 +9,12 @@
   <title>Pasta Musical</title>
   <link rel="icon" type="image/png" href="./assets/mark.png">
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=library-context-editor-6">
+  <link rel="stylesheet" href="./style.css?v=playlist-add-7">
   <script defer src="./music.js?v=chords-2"></script>
   <script defer src="./library.js?v=library-context-editor-6"></script>
   <script defer src="./google-config.js"></script>
   <script defer src="./drive.js?v=save-1"></script>
-  <script defer src="./app.js?v=library-context-editor-6"></script>
+  <script defer src="./app.js?v=playlist-add-7"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -85,6 +85,7 @@
     <main class="workspace" id="workspace">
       <div class="breadcrumb">
         <span data-icon="library"></span><span id="active-library-name">Todas as cifras</span><span data-icon="chevron-right"></span><strong id="collection-name">Todas as cifras</strong>
+        <button type="button" class="button button-outline" id="add-playlist-songs-reader" hidden><span data-icon="plus"></span>Adicionar cifras</button>
         <button type="button" class="icon-button small folder-action" id="edit-folder" aria-label="Editar playlist" title="Editar playlist" data-icon="edit" hidden></button>
         <button type="button" class="button button-danger folder-action" id="delete-active-playlist" hidden>Excluir playlist</button>
       </div>
@@ -116,7 +117,7 @@
         </nav>
         <div class="practice-grid">
           <section id="library-overview" class="paper library-overview" aria-labelledby="overview-title" hidden>
-            <div class="paper-heading"><h2 id="overview-title">Cifras</h2></div>
+            <div class="paper-heading"><h2 id="overview-title">Cifras</h2><button type="button" class="button button-outline" id="add-playlist-songs" hidden><span data-icon="plus"></span>Adicionar cifras</button></div>
             <div class="overview-songs" id="overview-songs"></div>
           </section>
           <section id="song-paper" class="paper" aria-labelledby="sheet-title">
@@ -381,6 +382,16 @@
         <button class="button button-quiet" type="button" data-close="folder-dialog">Cancelar</button>
         <button class="button button-primary" type="submit">Salvar playlist</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="playlist-add-dialog" aria-labelledby="playlist-add-title">
+    <form id="playlist-add-form">
+      <div class="dialog-heading"><h2 id="playlist-add-title">Adicionar cifras</h2><button class="icon-button" type="button" data-close="playlist-add-dialog" aria-label="Fechar" data-icon="close"></button></div>
+      <p class="field-help" id="playlist-add-name"></p>
+      <label class="search"><span data-icon="search"></span><input type="search" id="playlist-add-search" placeholder="Buscar cifra ou artista" aria-label="Buscar cifras"></label>
+      <fieldset><legend>Selecione as cifras</legend><div id="playlist-add-choices"></div></fieldset>
+      <p class="field-help" id="playlist-add-count" role="status">0 selecionadas</p>
+      <div class="dialog-actions"><button type="button" class="button button-quiet" data-close="playlist-add-dialog">Cancelar</button><button type="submit" class="button button-primary" id="playlist-add-submit">Adicionar</button></div>
     </form>
   </dialog>
   <dialog id="quick-playlist-dialog" aria-labelledby="quick-playlist-title">

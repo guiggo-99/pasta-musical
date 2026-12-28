@@ -53,6 +53,8 @@ let editingSong = null;
 let editorDirty = false;
 let editingFolder = null;
 let quickPlaylistSongId = null;
+let playlistAddId = null;
+let playlistAddDraft = [];
 let editingLibrary = null;
 let coverDraft = '';
 let coverRevision = 0;
@@ -405,6 +407,7 @@ function renderLibrary() {
   find('collection-name').textContent = showingOutsideCollection ? 'Cifra'
     : folder?.name ?? (collection === 'favorites' ? 'Favoritas' : 'Todas as cifras');
   find('edit-folder').hidden = !folder || !!showingOutsideCollection;
+  find('add-playlist-songs-reader').hidden = !folder || !playing || !!showingOutsideCollection;
   find('delete-active-playlist').hidden = !folder || !!showingOutsideCollection;
   updatePlaylistNav();
   renderSongs();
@@ -484,6 +487,60 @@ function addSongToPlaylists(id, playlistIds) {
   return added;
 }
 
+function appendPlaylistSongs(existing, picked, validIds) {
+  return [...new Set([...existing, ...picked.filter(id => validIds.has(id))])];
+}
+function renderPlaylistAdd() {
+  const folder = state.folders.find(item => item.id === playlistAddId);
+  if (!folder) return;
+  const query = searchable(find('playlist-add-search').value.trim());
+  const existing = new Set(folder.songIds);
+  const visible = state.songs.filter(song => searchable(song.title + ' ' + song.artist + ' ' + songLibraryLabel(song)).includes(query));
+  const list = find('playlist-add-choices');
+  list.replaceChildren(...visible.map(song => {
+    const label = element('label', 'playlist-add-choice');
+    const input = element('input');
+    const already = existing.has(song.id);
+    Object.assign(input, { type:'checkbox', value:song.id, checked:already || playlistAddDraft.includes(song.id), disabled:already });
+    const description = element('span');
+    description.append(element('strong', '', song.title), element('small', '', already ? 'Já está na playlist' : (song.artist || songLibraryLabel(song))));
+    label.append(input, description);
+    return label;
+  }));
+  if (!visible.length) list.append(element('p', 'field-help', 'Nenhuma cifra encontrada.'));
+  const count = playlistAddDraft.filter(id => !existing.has(id)).length;
+  find('playlist-add-count').textContent = count + (count === 1 ? ' selecionada' : ' selecionadas');
+  find('playlist-add-submit').disabled = count === 0;
+}
+function openPlaylistAdd() {
+  if (!exitInlineEditor()) return;
+  const folder = libraryPlaylists().find(item => item.id === collection);
+  if (!folder) return;
+  playlistAddId = folder.id;
+  playlistAddDraft = [];
+  find('playlist-add-name').textContent = 'Playlist: ' + folder.name;
+  find('playlist-add-search').value = '';
+  renderPlaylistAdd();
+  find('playlist-add-dialog').showModal();
+  find('playlist-add-search').focus();
+}
+function submitPlaylistAdd(event) {
+  event.preventDefault();
+  const folder = state.folders.find(item => item.id === playlistAddId);
+  if (!folder) { find('playlist-add-dialog').close(); notify('Playlist não encontrada.'); return; }
+  const before = folder.songIds.length;
+  folder.songIds = appendPlaylistSongs(folder.songIds, playlistAddDraft, new Set(state.songs.map(song => song.id)));
+  const count = folder.songIds.length - before;
+  find('playlist-add-dialog').close();
+  playlistAddId = null;
+  playlistAddDraft = [];
+  if (count > 0) {
+    saveLibrary();
+    renderLibrary();
+    if (isLibraryHome()) renderOverview();
+    notify(count === 1 ? 'Cifra adicionada à playlist.' : count + ' cifras adicionadas à playlist.');
+  }
+}
 function renderGlobalSearch() {
   const query = searchable(shell.search.value.trim());
   const results = find('global-search-results');
@@ -611,6 +668,7 @@ function updateLibraryToggle() {
 function renderOverview() {
   const folder = libraryPlaylists().find(item => item.id === collection);
   find('overview-title').textContent = folder?.name ?? (collection === 'favorites' ? 'Favoritas' : 'Cifras');
+  find('add-playlist-songs').hidden = !folder;
   const songs = inCollection();
   const list = find('overview-songs');
   list.replaceChildren(...songs.map(song => {
@@ -2424,6 +2482,18 @@ find('new-song').addEventListener('click', () => openSong());
 find('empty-new').addEventListener('click', () => openSong());
 find('edit-song').addEventListener('click', () => openSong(activeSong()));
 find('quick-playlist-reader').addEventListener('click', () => openQuickPlaylist(activeSong()?.id));
+find('add-playlist-songs').addEventListener('click', openPlaylistAdd);
+find('add-playlist-songs-reader').addEventListener('click', openPlaylistAdd);
+find('playlist-add-search').addEventListener('input', renderPlaylistAdd);
+find('playlist-add-choices').addEventListener('change', event => {
+  const input = event.target;
+  if (input.tagName !== 'INPUT' || input.disabled) return;
+  if (input.checked && !playlistAddDraft.includes(input.value)) playlistAddDraft.push(input.value);
+  if (!input.checked) playlistAddDraft = playlistAddDraft.filter(id => id !== input.value);
+  renderPlaylistAdd();
+  [...find('playlist-add-choices').querySelectorAll('input')].find(box => box.value === input.value)?.focus();
+});
+find('playlist-add-form').addEventListener('submit', submitPlaylistAdd);
 find('quick-playlist-form').addEventListener('submit', event => {
   event.preventDefault();
   const added = addSongToPlaylists(quickPlaylistSongId, new FormData(event.currentTarget).getAll('playlist'));

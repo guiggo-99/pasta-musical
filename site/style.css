@@ -659,3 +659,11 @@ body.is-stage:not(.is-split):not(.google-locked) { height: 100dvh; display:flex;
 .inline-song-editor textarea { display:block; font:.875rem/1.5 var(--mono); }
 .inline-song-editor .song-library-choices label, .inline-song-editor #song-folders label { display:flex; align-items:center; gap:6px; }
 [data-theme="light"] .inline-song-editor input:not([type="checkbox"]), [data-theme="light"] .inline-song-editor select, [data-theme="light"] .inline-song-editor textarea { background-color:#f8f9fb; border-color:#c4cbd3; color:var(--ink); }
+
+#playlist-add-dialog .search {margin:12px 0;}
+#playlist-add-dialog .search input {min-height:32px; margin:0; border:0; background:transparent; padding:0;}
+#playlist-add-choices {display:grid; gap:5px; max-height:min(45dvh,340px); overflow-y:auto;}
+.playlist-add-choice {display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--rule); padding:8px 4px;}
+.playlist-add-choice strong,.playlist-add-choice small {display:block;}
+.playlist-add-choice small {font-size:.77rem; color:var(--muted); font-weight:400;}
+.playlist-add-choice:has(input:disabled) {opacity:.65;}
