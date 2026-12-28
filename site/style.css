@@ -667,3 +667,10 @@ body.is-stage:not(.is-split):not(.google-locked) { height: 100dvh; display:flex;
 .playlist-add-choice strong,.playlist-add-choice small {display:block;}
 .playlist-add-choice small {font-size:.77rem; color:var(--muted); font-weight:400;}
 .playlist-add-choice:has(input:disabled) {opacity:.65;}
+
+.save-feedback {font-size:.74rem;font-weight:650;color:var(--muted);white-space:nowrap;}
+.save-feedback[data-state="saved"] {color:#69bf88;}
+[data-theme="light"] .save-feedback[data-state="saved"] {color:#1d7040;}
+.save-feedback[data-state="local"], .save-feedback[data-state="expired"], .save-feedback[data-state="conflict"] {color:#d9b575;}
+[data-theme="light"] .save-feedback[data-state="local"], [data-theme="light"] .save-feedback[data-state="expired"], [data-theme="light"] .save-feedback[data-state="conflict"] {color:#805a16;}
+@media(max-width:800px){.save-feedback{display:none;}}

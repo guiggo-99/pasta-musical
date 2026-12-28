@@ -5,7 +5,7 @@ const GoogleDrive = (() => {
   const api = 'https://www.googleapis.com/drive/v3';
   const upload = 'https://www.googleapis.com/upload/drive/v3/files';
   const marker = "appProperties has { key='pastaMusical' and value='acervo-v1' }";
-  const fileFields = 'id,version,ownedByMe,shared,trashed,mimeType';
+  const fileFields = 'id,version,md5Checksum,size,parents,ownedByMe,shared,trashed,mimeType';
   const jsonType = 'application/json';
   const maxBytes = 24_000_000;
   let oauth;
@@ -197,8 +197,10 @@ const GoogleDrive = (() => {
   }
 
   function fileRevision(file) {
-    return file ? file.id + ':' + file.version : null;
+    return file ? file.id + ':' + (file.md5Checksum ? 'md5:' + file.md5Checksum : file.version) : null;
   }
+  function legacyRevision(file) { return file ? file.id + ':' + file.version : null; }
+  function matchesRevision(file, base) { return base === fileRevision(file) || base === legacyRevision(file); }
 
   async function findLibrary() {
     const query = new URLSearchParams({
@@ -224,7 +226,7 @@ const GoogleDrive = (() => {
 
   async function read() {
     const file = await findLibrary();
-    if (!file) return { revision: null, state: null };
+    if (!file) return { revision: null, legacyRevision:null, state: null };
     const response = await request(api + '/files/' + encodeURIComponent(file.id) + '?alt=media');
     const contents = await response.blob();
     if (contents.size > maxBytes) throw new DriveError('O arquivo do acervo é grande demais para abrir.');
@@ -235,12 +237,12 @@ const GoogleDrive = (() => {
       throw new DriveError('O arquivo do Drive não é um acervo válido da Pasta Musical.');
     }
     lastFile = file;
-    return { revision: fileRevision(file), state };
+    return { revision: fileRevision(file), legacyRevision: legacyRevision(file), state };
   }
 
   async function write(base, state) {
     const file = await findLibrary();
-    if (fileRevision(file) !== base) return { conflict: true };
+    if (!matchesRevision(file, base)) return { conflict: true };
     const contents = new Blob([Library.copy(state)], { type: jsonType });
     if (contents.size > maxBytes) throw new DriveError('O acervo ultrapassou o limite de 24 MB. Baixe uma cópia antes de reduzir o tamanho.');
 
@@ -276,6 +278,41 @@ const GoogleDrive = (() => {
     return { revision: fileRevision(confirmed) };
   }
 
+  async function backupRemote(base) {
+    const file = await findLibrary();
+    if (!file) return { id:null };
+    if (!matchesRevision(file, base)) return { conflict:true };
+    const response = await request(api + '/files/' + encodeURIComponent(file.id) + '?alt=media');
+    const contents = await response.blob();
+    if (contents.size > maxBytes) throw new DriveError('A versão anterior é grande demais para proteger automaticamente.');
+    if (!matchesRevision(await findLibrary(), base)) return { conflict:true };
+    const name = 'Backup - antes do salvamento - ' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+    const boundary = 'pasta_musical_backup_' + Date.now();
+    const params = new URLSearchParams({uploadType:'multipart',fields:'id,name,ownedByMe,shared,md5Checksum,size,parents'});
+    async function create(parent) {
+      const metadata = { name, mimeType:jsonType, ...(parent ? {parents:[parent]} : {}) };
+      const body = new Blob([
+        '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(metadata) + '\r\n',
+        '--' + boundary + '\r\nContent-Type: application/json\r\n\r\n', contents, '\r\n--' + boundary + '--'
+      ], {type:'multipart/related; boundary=' + boundary});
+      const result = await request(upload + '?' + params, {method:'POST',headers:{'Content-Type':body.type},body});
+      if (!result.ok) throw new DriveError('O Drive não confirmou a cópia de segurança.');
+      return result.json();
+    }
+    let saved;
+    try { saved = await create(file.parents?.[0]); }
+    catch (error) {
+      // If the existing folder is outside drive.file, create a private copy in My Drive.
+      if (!(error instanceof DriveError) || !file.parents?.[0] || !/recusou o acesso|não foi encontrado/.test(error.message)) throw error;
+      saved = await create(null);
+    }
+    if (!saved.id || saved.ownedByMe !== true || saved.shared || Number(saved.size) !== contents.size ||
+      (file.md5Checksum && saved.md5Checksum !== file.md5Checksum)) {
+      throw new DriveError('A cópia anterior não pôde ser verificada. O acervo principal não foi alterado.');
+    }
+    return {id:saved.id,name:saved.name,folderId:saved.parents?.[0]??null};
+  }
+
   function openFile() {
     return lastFile ? 'https://drive.google.com/open?id=' + encodeURIComponent(lastFile.id) : '';
   }
@@ -288,5 +325,5 @@ const GoogleDrive = (() => {
     clearTimeout(expiration);
   }
 
-  return { start, connect, read, write, openFile, disconnect, accountKey: () => account?.permissionId ?? null, Expired, DriveError };
+  return { start, connect, read, write, backupRemote, openFile, disconnect, accountKey: () => account?.permissionId ?? null, Expired, DriveError };
 })();

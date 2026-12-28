@@ -97,7 +97,7 @@ const syncLabels = {
   saved: ['Salvo no Drive', 'O acervo no Google Drive está atualizado.'],
   local: ['Alterações nesta aba', 'Tente conectar de novo ou baixe uma cópia antes de fechar a aba.'],
   expired: ['Reconecte o Drive', 'Reconecte sua conta para enviar alterações pendentes.'],
-  conflict: ['Revisar versões', 'O Drive recebeu alterações em outro dispositivo. Baixe uma cópia desta versão antes de carregar a versão do Drive.']
+  conflict: ['Revisar versões', 'O Drive e esta aba têm versões diferentes. Ao salvar a versão atual, a versão anterior será copiada primeiro.']
 };
 
 function showSyncStatus(type, detail) {
@@ -107,12 +107,15 @@ function showSyncStatus(type, detail) {
   saveButton.dataset.saveState = type;
   saveButton.setAttribute('aria-busy', String(type === 'writing' || type === 'connecting'));
   saveButton.title = 'Salvar alterações no Google Drive — ' + label;
-  find('save-now-label').textContent = type === 'writing' ? 'Salvando…' : 'Salvar';
+  find('save-now-label').textContent = type === 'writing' ? 'Salvando…' : type === 'expired' ? 'Reconectar' : 'Salvar';
+  find('save-now-feedback').textContent = type === 'saved' ? 'Salvo no Drive' : type === 'writing' ? 'Salvando…' : type === 'conflict' ? 'Versões diferentes' : type === 'expired' ? 'Reconectar' : type === 'local' ? 'Pendente' : '';
+  find('save-now-feedback').dataset.state = type;
   find('open-data').dataset.sync = type;
   find('sync-description').textContent = detail || description;
   find('retry-sync').hidden = type !== 'local';
   find('google-reconnect').hidden = type !== 'expired' && type !== 'local';
   find('use-account').hidden = type !== 'conflict';
+  find('save-current-version').hidden = type !== 'conflict';
   const link = find('google-file');
   const fileUrl = GoogleDrive.openFile();
   link.hidden = !fileUrl;
@@ -2650,19 +2653,43 @@ for (const [id, name] of [['display-metro', 'metronome'], ['display-scroll', 'sc
   });
 }
 find('open-data').addEventListener('click', () => find('data-dialog').showModal());
-find('save-now').addEventListener('click', async () => {
+async function saveDirectly() {
   const button = find('save-now');
   if (button.disabled) return;
+  if (button.dataset.saveState === 'expired') { authorizeDrive(); return; }
   button.disabled = true;
   try {
-    if (await sync.saveNow()) notify('Salvo no Drive.');
-    else {
-      if (!find('data-dialog').open) find('data-dialog').showModal();
-      notify('Ainda não foi salvo. Confira a conexão ou revise as versões.');
+    if (inlineEditorOpen() && editorDirty) {
+      if (!shell.songForm.reportValidity()) return;
+      saveSong({preventDefault(){}});
+      if (inlineEditorOpen()) return;
+    }
+    if (await sync.saveNow()) {
+      notify('Salvo no Drive.');
+      return;
+    }
+    const status = button.dataset.saveState;
+    if (status === 'conflict') {
+      if (window.confirm('O Drive tem outra versão. Quer salvar esta versão como a principal, mantendo uma cópia de segurança da versão anterior?')) {
+        if (await sync.useCurrent()) {
+          notify('Salvo no Drive. A versão anterior foi preservada.');
+          return;
+        }
+      }
+      notify(find('sync-description').textContent || 'As versões precisam ser revisadas. Nenhuma cifra foi apagada.');
+    } else if (status === 'expired') {
+      notify('A autorização do Google expirou. Reconecte o Drive para salvar.');
+    } else {
+      notify(find('sync-description').textContent || 'Ainda não foi salvo. Tente novamente.');
     }
   } finally {
     button.disabled = false;
   }
+}
+find('save-now').addEventListener('click', saveDirectly);
+find('save-current-version').addEventListener('click', async () => {
+  find('data-dialog').close();
+  await saveDirectly();
 });
 find('google-menu').addEventListener('click', () => {
   if (!find('data-dialog').open) find('data-dialog').showModal();
@@ -2684,7 +2711,9 @@ find('google-disconnect').addEventListener('click', () => {
   window.location.reload();
 });
 find('retry-sync').addEventListener('click', () => sync.check());
-find('use-account').addEventListener('click', sync.useAccount);
+find('use-account').addEventListener('click', () => {
+  if (window.confirm('Carregar a versão do Drive descarta alterações pendentes desta aba. Tem certeza de que você guardou uma cópia?')) sync.useAccount();
+});
 find('export-library').addEventListener('click', exportLibrary);
 find('import-library').addEventListener('click', () => find('import-file').click());
 find('import-file').addEventListener('change', importLibrary);

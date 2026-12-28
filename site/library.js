@@ -252,6 +252,7 @@ const Library = (() => {
 
   function synchronize({ current, replace, status }) {
     let revision = null;
+    let baseData = null;
     let dirty = false;
     let loaded = false;
     let conflict = false;
@@ -269,7 +270,7 @@ const Library = (() => {
       try {
         const record = JSON.parse(sessionStorage.getItem(draftKey) || 'null');
         if (record?.account === account && (record.revision === null || typeof record.revision === 'string')) {
-          return { revision: record.revision, state: inspectBackup(record.data) };
+          return { revision: record.revision, state: inspectBackup(record.data), baseData:typeof record.baseData === 'string' ? record.baseData : null };
         }
       } catch {}
       return null;
@@ -280,7 +281,9 @@ const Library = (() => {
       const account = GoogleDrive.accountKey();
       if (!account) return;
       try {
-        sessionStorage.setItem(draftKey, JSON.stringify({ account, revision, data: copy(current()) }));
+        const record = { account, revision, data: copy(current()), baseData };
+        try { sessionStorage.setItem(draftKey, JSON.stringify(record)); }
+        catch { delete record.baseData; sessionStorage.setItem(draftKey, JSON.stringify(record)); }
       } catch {}
     }
 
@@ -309,17 +312,19 @@ const Library = (() => {
       if (writeTask) return writeTask;
       if (!loaded || !dirty || checkTask || conflict || expired) return Promise.resolve(!dirty && loaded && !conflict);
       const snapshot = generation;
+      const writingData = copy(normalize(current()));
       status('writing');
       persistDraft();
       writeTask = (async () => {
         try {
-          const result = await GoogleDrive.write(revision, current());
+          const result = await GoogleDrive.write(revision, inspectBackup(writingData));
           if (result.conflict) {
             conflict = true;
             status('conflict');
             return false;
           }
           revision = result.revision;
+          baseData = writingData;
           dirty = generation !== snapshot;
           if (dirty) persistDraft(); else clearDraft();
           status(dirty ? 'writing' : 'saved');
@@ -340,14 +345,16 @@ const Library = (() => {
       timer = setTimeout(write, 200);
     }
 
-    function check(discard = false) {
+    function check(discard = false, refreshConflict = false) {
       if (checkTask) return checkTask;
-      if (writeTask) return writeTask.then(() => check(discard));
-      if (conflict && !discard) return Promise.resolve(loaded);
+      if (writeTask) return writeTask.then(() => check(discard, refreshConflict));
+      if (conflict && !discard && !refreshConflict) return Promise.resolve(loaded);
       status('connecting');
       checkTask = (async () => {
         try {
           const remote = await GoogleDrive.read();
+          const remoteData = remote.state ? copy(remote.state) : null;
+          const matches = value => value === remote.revision || value === remote.legacyRevision;
           expired = false;
           if (!draftChecked && !discard && !dirty) {
             draftChecked = true;
@@ -358,9 +365,10 @@ const Library = (() => {
               } else {
                 replace(draft.state);
                 revision = draft.revision;
+                baseData = draft.baseData;
                 dirty = true;
                 generation++;
-                if (remote.revision !== draft.revision) {
+                if (!matches(draft.revision) && !(baseData && baseData === remoteData)) {
                   loaded = true;
                   conflict = true;
                   status('conflict');
@@ -369,7 +377,11 @@ const Library = (() => {
               }
             }
           }
-          if (!discard && dirty && remote.revision !== revision) {
+          if (!discard && dirty && remoteData === copy(normalize(current()))) {
+            dirty = false;
+            clearDraft();
+          }
+          if (!discard && dirty && !matches(revision) && !(baseData && remoteData === baseData)) {
             conflict = true;
             loaded = true;
             status('conflict');
@@ -384,6 +396,7 @@ const Library = (() => {
           loaded = true;
           conflict = false;
           revision = remote.revision;
+          baseData = remoteData;
           status(dirty ? 'writing' : revision === null ? 'ready' : 'saved');
           if (dirty) persistDraft();
         } catch (error) {
@@ -413,7 +426,7 @@ const Library = (() => {
       clearTimeout(timer);
       if (writeTask) await writeTask;
       if (checkTask) await checkTask;
-      if (!loaded && !expired && !conflict) await check();
+      if (!expired && (conflict || !loaded)) await check(false, conflict);
       while (loaded && !expired && !conflict && dirty) {
         clearTimeout(timer);
         if (!(await write())) break;
@@ -421,7 +434,40 @@ const Library = (() => {
       return loaded && !dirty && !conflict && !expired;
     }
 
-    return { change, check, expire, saveNow, hasUnsaved: () => dirty, useAccount: () => check(true) };
+    async function useCurrent() {
+      clearTimeout(timer);
+      if (writeTask) await writeTask;
+      if (checkTask) await checkTask;
+      if (expired) return false;
+      try {
+        const remote = await GoogleDrive.read();
+        if (remote.state && copy(remote.state) !== copy(normalize(current()))) {
+          status('writing', 'Protegendo a versão anterior do Drive antes de salvar.');
+          const backup = await GoogleDrive.backupRemote(remote.revision);
+          if (backup.conflict) {
+            conflict = true;
+            status('conflict', 'O Drive mudou novamente. Nada foi substituído. Tente salvar de novo.');
+            return false;
+          }
+        }
+        revision = remote.revision;
+        baseData = remote.state ? copy(remote.state) : null;
+        loaded = true;
+        conflict = false;
+        expired = false;
+        dirty = true;
+        generation++;
+        persistDraft();
+        return await saveNow();
+      } catch (error) {
+        conflict = true;
+        persistDraft();
+        if (error instanceof GoogleDrive.Expired) expire();
+        else status('conflict', error instanceof GoogleDrive.DriveError ? error.message : 'Não conseguimos proteger a versão anterior. Suas alterações continuam nesta aba.');
+        return false;
+      }
+    }
+    return { change, check, expire, saveNow, useCurrent, hasUnsaved: () => dirty, useAccount: () => check(true) };
   }
 
   return { normalize, synchronize, copy, merge, inspectBackup, validSource, validCover, youtube };
