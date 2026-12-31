@@ -14,6 +14,7 @@ const GoogleDrive = (() => {
   let account = null;
   let lastFile = null;
   let expiration;
+  let retryGoogle = false;
   const sessionKey = 'pasta-musical-drive-session-v1';
 
   function clearSession() {
@@ -64,7 +65,8 @@ const GoogleDrive = (() => {
 
     async function restore() {
       const saved = readSession(clientId);
-      if (!saved) return false;
+      if (!saved || !navigator.onLine) return false;
+      if (account && account.permissionId !== saved.permissionId) { clearSession(); return false; }
       connecting = true;
       try {
         const { user } = await (await request(api + '/about?fields=user(permissionId,emailAddress)', {}, saved.access)).json();
@@ -72,10 +74,9 @@ const GoogleDrive = (() => {
         activate(saved.access, user, saved.expiresAt);
         await connected(user);
         return true;
-      } catch {
-        clearSession();
+      } catch (error) {
+        if (error instanceof Expired) clearSession();
         credential = null;
-        account = null;
         clearTimeout(expiration);
         return false;
       } finally {
@@ -138,16 +139,24 @@ const GoogleDrive = (() => {
       }
     }
 
-    if (window.google?.accounts?.oauth2) {
-      init();
-    } else {
+    function loadGoogle() {
+      if (!navigator.onLine) { ready(); return; }
+      if (window.google?.accounts?.oauth2) { retryGoogle = false; init(); return; }
       const script = document.createElement('script');
       script.src = 'https://accounts.google.com/gsi/client';
       script.async = true;
-      script.onload = init;
-      script.onerror = () => notice('Não foi possível carregar o Google. Recarregue a página para tentar de novo.', false);
+      script.onload = () => { retryGoogle = false; init(); };
+      script.onerror = () => {
+        script.remove();
+        retryGoogle = true;
+        notice('Não foi possível carregar o Google. O acervo local continua disponível. Tente quando a conexão voltar.', true);
+        ready();
+      };
       document.head.append(script);
     }
+    retryGoogle = !navigator.onLine;
+    window.addEventListener('online', () => { if (retryGoogle) loadGoogle(); });
+    loadGoogle();
   }
 
   function connect() {
@@ -325,5 +334,9 @@ const GoogleDrive = (() => {
     clearTimeout(expiration);
   }
 
-  return { start, connect, read, write, backupRemote, openFile, disconnect, accountKey: () => account?.permissionId ?? null, Expired, DriveError };
+  function localAccount(permissionId) {
+    if (!account && typeof permissionId === 'string' && permissionId) account = { permissionId };
+  }
+
+  return { start, connect, read, write, backupRemote, openFile, disconnect, localAccount, accountKey: () => account?.permissionId ?? null, Expired, DriveError };
 })();

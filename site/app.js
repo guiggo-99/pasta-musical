@@ -95,7 +95,8 @@ const syncLabels = {
   writing: ['Salvando…', 'Enviando as alterações para o Google Drive.'],
   ready: ['Drive conectado', 'O arquivo do acervo será criado quando você fizer a primeira alteração.'],
   saved: ['Salvo no Drive', 'O acervo no Google Drive está atualizado.'],
-  local: ['Alterações nesta aba', 'Tente conectar de novo ou baixe uma cópia antes de fechar a aba.'],
+  local: ['Alterações pendentes', 'Tente sincronizar novamente ou baixe uma cópia.'],
+  offline: ['Modo offline', 'Use as cifras neste aparelho. O Drive será sincronizado quando a conexão voltar.'],
   expired: ['Reconecte o Drive', 'Reconecte sua conta para enviar alterações pendentes.'],
   conflict: ['Revisar versões', 'O Drive e esta aba têm versões diferentes. Ao salvar a versão atual, a versão anterior será copiada primeiro.']
 };
@@ -106,14 +107,14 @@ function showSyncStatus(type, detail) {
   const saveButton = find('save-now');
   saveButton.dataset.saveState = type;
   saveButton.setAttribute('aria-busy', String(type === 'writing' || type === 'connecting'));
-  saveButton.title = 'Salvar alterações no Google Drive — ' + label;
+  saveButton.title = (type === 'offline' ? 'Salvar neste aparelho — ' : 'Salvar alterações no Google Drive — ') + label;
   find('save-now-label').textContent = type === 'writing' ? 'Salvando…' : type === 'expired' ? 'Reconectar' : 'Salvar';
-  find('save-now-feedback').textContent = type === 'saved' ? 'Salvo no Drive' : type === 'writing' ? 'Salvando…' : type === 'conflict' ? 'Versões diferentes' : type === 'expired' ? 'Reconectar' : type === 'local' ? 'Pendente' : '';
+  find('save-now-feedback').textContent = type === 'saved' ? 'Salvo no Drive' : type === 'writing' ? 'Salvando…' : type === 'conflict' ? 'Versões diferentes' : type === 'expired' ? 'Reconectar' : type === 'local' ? 'Pendente' : type === 'offline' ? 'Offline · neste aparelho' : '';
   find('save-now-feedback').dataset.state = type;
   find('open-data').dataset.sync = type;
   find('sync-description').textContent = detail || description;
-  find('retry-sync').hidden = type !== 'local';
-  find('google-reconnect').hidden = type !== 'expired' && type !== 'local';
+  find('retry-sync').hidden = type !== 'local' || !navigator.onLine;
+  find('google-reconnect').hidden = !navigator.onLine || (type !== 'expired' && type !== 'local');
   find('use-account').hidden = type !== 'conflict';
   find('save-current-version').hidden = type !== 'conflict';
   const link = find('google-file');
@@ -2656,13 +2657,22 @@ find('open-data').addEventListener('click', () => find('data-dialog').showModal(
 async function saveDirectly() {
   const button = find('save-now');
   if (button.disabled) return;
-  if (button.dataset.saveState === 'expired') { authorizeDrive(); return; }
   button.disabled = true;
   try {
     if (inlineEditorOpen() && editorDirty) {
       if (!shell.songForm.reportValidity()) return;
       saveSong({preventDefault(){}});
       if (inlineEditorOpen()) return;
+    }
+    if (button.dataset.saveState === 'expired' && navigator.onLine) {
+      await sync.saveLocal();
+      authorizeDrive();
+      return;
+    }
+    if (!navigator.onLine) {
+      const saved = await sync.saveLocal();
+      notify(saved ? 'Salvo neste aparelho. O Drive será sincronizado quando a conexão voltar.' : 'Não foi possível salvar neste aparelho. Baixe uma cópia antes de sair.');
+      return;
     }
     if (await sync.saveNow()) {
       notify('Salvo no Drive.');
@@ -2695,6 +2705,7 @@ find('google-menu').addEventListener('click', () => {
   if (!find('data-dialog').open) find('data-dialog').showModal();
 });
 function authorizeDrive() {
+  if (!navigator.onLine) { notify('Você está offline. Conecte à internet para acessar o Google Drive.'); return; }
   if (GoogleDrive.connect()) {
     if (!driveOpen) {
       find('google-connect').disabled = true;
@@ -2707,6 +2718,7 @@ find('google-reconnect').addEventListener('click', authorizeDrive);
 find('google-disconnect').addEventListener('click', () => {
   if ((sync.hasUnsaved() || (inlineEditorOpen() && editorDirty)) && !window.confirm('Há alterações ainda não salvas. Quer sair mesmo assim?')) return;
   leaving = true;
+  OfflineLibrary.disable();
   GoogleDrive.disconnect();
   window.location.reload();
 });
@@ -2725,11 +2737,12 @@ window.addEventListener('beforeunload', event => {
 window.addEventListener('pageshow', event => {
   if (event.persisted && driveOpen) sync.check();
 });
+window.addEventListener('offline', () => { if (driveOpen) sync.offline(); });
 window.addEventListener('online', () => {
   if (driveOpen) sync.check();
 });
 document.addEventListener('visibilitychange', () => {
-  if (driveOpen && !document.hidden) sync.check();
+  if (driveOpen && !document.hidden && navigator.onLine) sync.check();
 });
 
 initLibraryResize();
@@ -2740,9 +2753,23 @@ positionTools();
 updateSpeed();
 renderLibrary();
 renderPlayer();
-GoogleDrive.start({
+async function openCachedLibrary() {
+  const account = OfflineLibrary.active();
+  if (!account) return;
+  GoogleDrive.localAccount(account);
+  if (!(await sync.restoreLocal(account))) { GoogleDrive.disconnect(); return; }
+  driveOpen = true;
+  document.body.classList.remove('google-locked');
+  find('google-login').hidden = true;
+  positionTools();
+}
+
+async function startDrive() {
+  await openCachedLibrary();
+  GoogleDrive.start({
   ready() {
-    find('google-login-status').textContent = 'Conecte a conta Google que vai guardar seu acervo.';
+    if (driveOpen) { if (navigator.onLine) sync.expire(); else sync.offline(); }
+    find('google-login-status').textContent = navigator.onLine ? 'Conecte a conta Google que vai guardar seu acervo.' : 'Abra e conecte este aparelho à internet pelo menos uma vez para preparar o acervo offline.';
     find('google-connect').disabled = false;
   },
   notice(message, canRetry = true) {
@@ -2756,6 +2783,8 @@ GoogleDrive.start({
     const connected = await sync.check();
     find('google-connect').disabled = false;
     if (!connected) return;
+    OfflineLibrary.enable(user.permissionId);
+    updateOfflineReady();
     const firstConnection = !driveOpen;
     driveOpen = true;
     document.body.classList.remove('google-locked');
@@ -2767,4 +2796,20 @@ GoogleDrive.start({
     if (firstConnection) find('home').focus();
   },
   expired: sync.expire
-});
+  });
+}
+
+let shellCached = false;
+function updateOfflineReady() {
+  const node = find('offline-ready');
+  if (!node) return;
+  node.hidden = !(shellCached && sync.cacheAvailable() && OfflineLibrary.active());
+}
+window.addEventListener('pasta-offline-saved', updateOfflineReady);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).then(() => navigator.serviceWorker.ready).then(() => {
+    shellCached = true;
+    updateOfflineReady();
+  }).catch(() => {});
+}
+startDrive();

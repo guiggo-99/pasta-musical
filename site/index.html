@@ -9,12 +9,13 @@
   <title>Pasta Musical</title>
   <link rel="icon" type="image/png" href="./assets/mark.png">
   <link rel="preload" href="./assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=direct-save-8">
+  <link rel="stylesheet" href="./style.css?v=offline-1">
   <script defer src="./music.js?v=chords-2"></script>
-  <script defer src="./library.js?v=direct-save-8"></script>
+  <script defer src="./offline.js?v=offline-1"></script>
+  <script defer src="./library.js?v=offline-1"></script>
   <script defer src="./google-config.js"></script>
-  <script defer src="./drive.js?v=direct-save-8"></script>
-  <script defer src="./app.js?v=direct-save-8"></script>
+  <script defer src="./drive.js?v=offline-1"></script>
+  <script defer src="./app.js?v=offline-1"></script>
 </head>
 <body class="google-locked">
   <main id="google-login" class="login-page">
@@ -41,6 +42,7 @@
       <button class="button button-primary" id="new-song" type="button" aria-label="Nova cifra"><span data-icon="plus"></span><span class="header-label">Nova cifra</span></button>
       <button class="button button-quiet" id="save-now" type="button" aria-label="Salvar alterações no Google Drive" title="Salvar alterações no Google Drive"><span data-icon="upload"></span><span class="header-label" id="save-now-label">Salvar</span></button>
       <span id="save-now-feedback" class="save-feedback" role="status"></span>
+      <span id="offline-ready" class="save-feedback" hidden title="Este aparelho tem uma cópia do acervo e do site.">Offline pronto</span>
       <button class="button button-quiet google-menu" id="google-menu" type="button" aria-label="Dados do Google Drive" title="Dados do Google Drive"><span data-icon="cloud"></span><span class="header-label">Drive</span></button>
     </div>
   </header>

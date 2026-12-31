@@ -262,6 +262,9 @@ const Library = (() => {
     let checkTask = null;
     let writeTask = null;
     let draftChecked = false;
+    let cacheAvailable = false;
+    let cacheTask = Promise.resolve(false);
+    let cacheGeneration = 0;
     const draftKey = 'pasta-musical-pending-acervo-v1';
 
     function pending() {
@@ -294,23 +297,64 @@ const Library = (() => {
       } catch {}
     }
 
+    function persistLocal() {
+      const account = GoogleDrive.accountKey();
+      if (!account || (!loaded && !cacheAvailable)) return Promise.resolve(false);
+      const record = { account, revision, data: copy(normalize(current())), baseData, dirty, savedAt: Date.now() };
+      const id = ++cacheGeneration;
+      cacheTask = cacheTask.catch(() => false).then(() => OfflineLibrary.put(record)).then(ok => {
+        if (id === cacheGeneration) {
+          cacheAvailable = ok || cacheAvailable;
+          if (!navigator.onLine) status('offline', ok ? 'Acervo salvo neste aparelho. O Drive será atualizado quando a conexão voltar.' : 'Não foi possível guardar esta alteração no aparelho. Baixe uma cópia antes de sair.');
+          if (ok) window.dispatchEvent(new Event('pasta-offline-saved'));
+        }
+        return ok;
+      });
+      return cacheTask;
+    }
+
+    async function restoreLocal(account) {
+      const record = await OfflineLibrary.read(account).catch(() => null);
+      if (!record || record.account !== account || typeof record.data !== 'string') return false;
+      try {
+        const draft = pending();
+        replace(draft ? draft.state : inspectBackup(record.data));
+        revision = draft ? draft.revision : record.revision;
+        baseData = draft ? draft.baseData : record.baseData;
+        dirty = Boolean(draft || record.dirty);
+        cacheAvailable = true;
+        draftChecked = true;
+        if (dirty) generation++;
+        status(navigator.onLine ? 'connecting' : 'offline');
+        return true;
+      } catch { return false; }
+    }
+
+    function offline() {
+      clearTimeout(timer);
+      if (dirty) persistDraft();
+      loaded = false;
+      status('offline');
+    }
+
     function expire() {
       expired = true;
       loaded = false;
       persistDraft();
-      status('expired');
+      status(navigator.onLine ? 'expired' : 'offline');
     }
 
     function failure(error) {
       loaded = false;
       persistDraft();
-      if (error instanceof GoogleDrive.Expired) expire();
+      if (!navigator.onLine) offline();
+      else if (error instanceof GoogleDrive.Expired) expire();
       else status('local', error instanceof GoogleDrive.DriveError ? error.message : '');
     }
 
     function write() {
       if (writeTask) return writeTask;
-      if (!loaded || !dirty || checkTask || conflict || expired) return Promise.resolve(!dirty && loaded && !conflict);
+      if (!navigator.onLine || !loaded || !dirty || checkTask || conflict || expired) return Promise.resolve(!dirty && loaded && !conflict);
       const snapshot = generation;
       const writingData = copy(normalize(current()));
       status('writing');
@@ -327,7 +371,8 @@ const Library = (() => {
           baseData = writingData;
           dirty = generation !== snapshot;
           if (dirty) persistDraft(); else clearDraft();
-          status(dirty ? 'writing' : 'saved');
+          await persistLocal();
+          status(!navigator.onLine ? 'offline' : dirty ? 'writing' : 'saved');
           return true;
         } catch (error) {
           failure(error);
@@ -346,6 +391,7 @@ const Library = (() => {
     }
 
     function check(discard = false, refreshConflict = false) {
+      if (!navigator.onLine) { offline(); return Promise.resolve(false); }
       if (checkTask) return checkTask;
       if (writeTask) return writeTask.then(() => check(discard, refreshConflict));
       if (conflict && !discard && !refreshConflict) return Promise.resolve(loaded);
@@ -371,6 +417,7 @@ const Library = (() => {
                 if (!matches(draft.revision) && !(baseData && baseData === remoteData)) {
                   loaded = true;
                   conflict = true;
+                  await persistLocal();
                   status('conflict');
                   return true;
                 }
@@ -384,6 +431,7 @@ const Library = (() => {
           if (!discard && dirty && !matches(revision) && !(baseData && remoteData === baseData)) {
             conflict = true;
             loaded = true;
+            await persistLocal();
             status('conflict');
             return true;
           }
@@ -399,6 +447,7 @@ const Library = (() => {
           baseData = remoteData;
           status(dirty ? 'writing' : revision === null ? 'ready' : 'saved');
           if (dirty) persistDraft();
+          await persistLocal();
         } catch (error) {
           failure(error);
         }
@@ -414,7 +463,9 @@ const Library = (() => {
       generation++;
       dirty = true;
       persistDraft();
-      if (expired) status('expired');
+      persistLocal();
+      if (!navigator.onLine) status('offline');
+      else if (expired) status('expired');
       else if (conflict) status('conflict');
       else if (loaded) {
         status('writing');
@@ -423,6 +474,7 @@ const Library = (() => {
     }
 
     async function saveNow() {
+      if (!navigator.onLine) { offline(); await persistLocal(); return false; }
       clearTimeout(timer);
       if (writeTask) await writeTask;
       if (checkTask) await checkTask;
@@ -438,7 +490,7 @@ const Library = (() => {
       clearTimeout(timer);
       if (writeTask) await writeTask;
       if (checkTask) await checkTask;
-      if (expired) return false;
+      if (expired || !navigator.onLine) return false;
       try {
         const remote = await GoogleDrive.read();
         if (remote.state && copy(remote.state) !== copy(normalize(current()))) {
@@ -467,7 +519,7 @@ const Library = (() => {
         return false;
       }
     }
-    return { change, check, expire, saveNow, useCurrent, hasUnsaved: () => dirty, useAccount: () => check(true) };
+    return { change, check, expire, offline, restoreLocal, saveLocal: persistLocal, cacheAvailable: () => cacheAvailable, saveNow, useCurrent, hasUnsaved: () => dirty, useAccount: () => check(true) };
   }
 
   return { normalize, synchronize, copy, merge, inspectBackup, validSource, validCover, youtube };
